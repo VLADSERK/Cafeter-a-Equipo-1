@@ -263,7 +263,7 @@ namespace CapaDatos
         /// de esa venta, regresa la cantidad a su lote y registra un movimiento REVERSION
         /// enlazado al movimiento original (id_movimiento_origen).
         /// </summary>
-        public (bool Exito, string Mensaje) CancelarVenta(int idVenta, int idUsuarioAutoriza, string motivo)
+        public (bool Exito, string Mensaje) CancelarVenta(int idVenta, int idUsuarioAutoriza, string motivo, bool restaurarInventario = true)
         {
             using var conn = ConexionMySql.ObtenerConexion();
             using var tx = conn.BeginTransaction();
@@ -294,67 +294,69 @@ namespace CapaDatos
                     return (false, $"La venta {folio} ya estaba cancelada.");
                 }
 
-                // 2. Movimientos de consumo de esa venta
-                var consumos = new List<(int IdMovimiento, int IdLote, decimal Cantidad, int IdDetalleVenta)>();
-                const string sqlConsumos = @"
-                    SELECT m.id_movimiento, m.id_lote, m.cantidad, m.id_detalle_venta
-                    FROM MovimientoInventario m
-                    INNER JOIN DetalleVenta d ON d.id_detalle_venta = m.id_detalle_venta
-                    WHERE d.id_venta = @id_venta
-                      AND m.tipo = 'CONSUMO_VENTA';";
-                using (var cmd = new MySqlCommand(sqlConsumos, conn, tx))
+                // 2. Si se marcó reintegro, regresar cada cantidad a su lote original y registrar REVERSION
+                if (restaurarInventario)
                 {
-                    cmd.Parameters.AddWithValue("@id_venta", idVenta);
-                    using var reader = cmd.ExecuteReader();
-                    while (reader.Read())
+                    var consumos = new List<(int IdMovimiento, int IdLote, decimal Cantidad, int IdDetalleVenta)>();
+                    const string sqlConsumos = @"
+                        SELECT m.id_movimiento, m.id_lote, m.cantidad, m.id_detalle_venta
+                        FROM MovimientoInventario m
+                        INNER JOIN DetalleVenta d ON d.id_detalle_venta = m.id_detalle_venta
+                        WHERE d.id_venta = @id_venta
+                          AND m.tipo = 'CONSUMO_VENTA';";
+                    using (var cmd = new MySqlCommand(sqlConsumos, conn, tx))
                     {
-                        consumos.Add((
-                            reader.GetInt32("id_movimiento"),
-                            reader.GetInt32("id_lote"),
-                            reader.GetDecimal("cantidad"),
-                            reader.GetInt32("id_detalle_venta")));
+                        cmd.Parameters.AddWithValue("@id_venta", idVenta);
+                        using var reader = cmd.ExecuteReader();
+                        while (reader.Read())
+                        {
+                            consumos.Add((
+                                reader.GetInt32("id_movimiento"),
+                                reader.GetInt32("id_lote"),
+                                reader.GetDecimal("cantidad"),
+                                reader.GetInt32("id_detalle_venta")));
+                        }
+                    }
+
+                    const string sqlLote = @"
+                        UPDATE Lote
+                        SET cantidad_disponible = cantidad_disponible + @cantidad
+                        WHERE id_lote = @id_lote;";
+
+                    const string sqlReversion = @"
+                        INSERT INTO MovimientoInventario (
+                            id_lote, id_usuario, id_detalle_venta, id_movimiento_origen,
+                            tipo, cantidad, fecha_movimiento, observaciones
+                        ) VALUES (
+                            @id_lote, @id_usuario, @id_detalle_venta, @id_origen,
+                            'REVERSION', @cantidad, @fecha, @observaciones
+                        );";
+
+                    DateTime ahora = DateTime.Now;
+                    foreach (var c in consumos)
+                    {
+                        using (var cmd = new MySqlCommand(sqlLote, conn, tx))
+                        {
+                            cmd.Parameters.AddWithValue("@cantidad", c.Cantidad);
+                            cmd.Parameters.AddWithValue("@id_lote", c.IdLote);
+                            cmd.ExecuteNonQuery();
+                        }
+
+                        using (var cmd = new MySqlCommand(sqlReversion, conn, tx))
+                        {
+                            cmd.Parameters.AddWithValue("@id_lote", c.IdLote);
+                            cmd.Parameters.AddWithValue("@id_usuario", idUsuarioAutoriza);
+                            cmd.Parameters.AddWithValue("@id_detalle_venta", c.IdDetalleVenta);
+                            cmd.Parameters.AddWithValue("@id_origen", c.IdMovimiento);
+                            cmd.Parameters.AddWithValue("@cantidad", c.Cantidad);
+                            cmd.Parameters.AddWithValue("@fecha", ahora);
+                            cmd.Parameters.AddWithValue("@observaciones", $"Cancelación de venta {folio}");
+                            cmd.ExecuteNonQuery();
+                        }
                     }
                 }
 
-                // 3. Regresar cada cantidad a su lote y registrar la reversión
-                const string sqlLote = @"
-                    UPDATE Lote
-                    SET cantidad_disponible = cantidad_disponible + @cantidad
-                    WHERE id_lote = @id_lote;";
-
-                const string sqlReversion = @"
-                    INSERT INTO MovimientoInventario (
-                        id_lote, id_usuario, id_detalle_venta, id_movimiento_origen,
-                        tipo, cantidad, fecha_movimiento, observaciones
-                    ) VALUES (
-                        @id_lote, @id_usuario, @id_detalle_venta, @id_origen,
-                        'REVERSION', @cantidad, @fecha, @observaciones
-                    );";
-
-                DateTime ahora = DateTime.Now;
-                foreach (var c in consumos)
-                {
-                    using (var cmd = new MySqlCommand(sqlLote, conn, tx))
-                    {
-                        cmd.Parameters.AddWithValue("@cantidad", c.Cantidad);
-                        cmd.Parameters.AddWithValue("@id_lote", c.IdLote);
-                        cmd.ExecuteNonQuery();
-                    }
-
-                    using (var cmd = new MySqlCommand(sqlReversion, conn, tx))
-                    {
-                        cmd.Parameters.AddWithValue("@id_lote", c.IdLote);
-                        cmd.Parameters.AddWithValue("@id_usuario", idUsuarioAutoriza);
-                        cmd.Parameters.AddWithValue("@id_detalle_venta", c.IdDetalleVenta);
-                        cmd.Parameters.AddWithValue("@id_origen", c.IdMovimiento);
-                        cmd.Parameters.AddWithValue("@cantidad", c.Cantidad);
-                        cmd.Parameters.AddWithValue("@fecha", ahora);
-                        cmd.Parameters.AddWithValue("@observaciones", $"Cancelación de venta {folio}");
-                        cmd.ExecuteNonQuery();
-                    }
-                }
-
-                // 4. Marcar la venta como cancelada
+                // 3. Marcar la venta como cancelada
                 const string sqlCancelar = @"
                     UPDATE Venta
                     SET estado = 'Cancelada',
@@ -372,7 +374,9 @@ namespace CapaDatos
                 }
 
                 tx.Commit();
-                return (true, $"Venta {folio} cancelada. Los insumos regresaron al inventario.");
+                return (true, restaurarInventario
+                    ? $"Venta {folio} cancelada. Los insumos recuperables regresaron a sus lotes originales."
+                    : $"Venta {folio} cancelada sin reintegro de insumos al inventario.");
             }
             catch
             {

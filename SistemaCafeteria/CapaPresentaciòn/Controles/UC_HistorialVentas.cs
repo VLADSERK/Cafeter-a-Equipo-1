@@ -467,13 +467,20 @@ namespace CapaPresentaciòn.Controles.Admin
             // Los insumos SIEMPRE se regresan a sus lotes (movimiento REVERSION en el kardex)
             _chkRestaurarInsumos = new CheckBox
             {
-                Text = "Restaurar ingredientes al inventario",
+                Text = "Restaurar ingredientes recuperables al inventario",
                 Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
                 ForeColor = TemaCafeteria.TextoOscuro,
                 Location = new Point(24, 368),
                 AutoSize = true,
                 Checked = true,
-                Enabled = false
+                Enabled = true,
+                Cursor = Cursors.Hand
+            };
+            _chkRestaurarInsumos.CheckedChanged += (s, e) =>
+            {
+                _lblNotaRestaurar.Text = _chkRestaurarInsumos.Checked
+                    ? "Los insumos recuperables regresarán a sus lotes exactos de origen (movimiento REVERSION en el kardex)."
+                    : "Los insumos NO se regresarán al inventario (merma por preparación ya realizada).";
             };
 
             _lblNotaRestaurar = new Label
@@ -619,6 +626,8 @@ namespace CapaPresentaciòn.Controles.Admin
                 _txtMotivoCancelacion.ReadOnly = true;
                 _btnConfirmarCancelacion.Enabled = false;
                 _btnConfirmarCancelacion.BackColor = ColorTranslator.FromHtml("#BDBDBD");
+                _chkRestaurarInsumos.Enabled = false;
+                _chkRestaurarInsumos.Checked = true;
                 ReubicarBadge();
                 return;
             }
@@ -653,10 +662,12 @@ namespace CapaPresentaciòn.Controles.Admin
             _btnConfirmarCancelacion.BackColor = esConfirmada
                 ? ColorTranslator.FromHtml("#9E1B1B")
                 : ColorTranslator.FromHtml("#BDBDBD");
+            _chkRestaurarInsumos.Enabled = esConfirmada;
+            if (esConfirmada)
+                _chkRestaurarInsumos.Checked = true;
 
             ReubicarBadge();
         }
-
         private void ReubicarBadge()
         {
             if (_cardCancelarVenta != null && _cardCancelarVenta.Width > 0)
@@ -686,10 +697,13 @@ namespace CapaPresentaciòn.Controles.Admin
             }
 
             var venta = _ventaSeleccionada;
+            bool restaurar = _chkRestaurarInsumos.Checked;
 
             var confirmar = MessageBox.Show(
                 $"¿Cancelar la venta {venta.Folio} por {venta.Total.ToString("C2", _culturaMxn)}?\n\n" +
-                "Los ingredientes regresarán al inventario y la venta ya no contará en los reportes.",
+                (restaurar
+                    ? "Los insumos recuperables regresarán a sus lotes originales y la venta ya no contará en los reportes."
+                    : "La venta se marcará como Cancelada sin reintegrar insumos al inventario."),
                 "Confirmar cancelación",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Question);
@@ -704,7 +718,7 @@ namespace CapaPresentaciòn.Controles.Admin
             try
             {
                 Cursor = Cursors.WaitCursor;
-                var resultado = _ventaNegocio.CancelarVenta(venta.IdVenta, motivo, nip);
+                var resultado = _ventaNegocio.CancelarVenta(venta.IdVenta, motivo, nip, restaurar);
 
                 if (!resultado.Exito)
                 {

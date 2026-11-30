@@ -141,7 +141,7 @@ namespace CapaLogica
         /// Cancela una venta confirmada y regresa sus insumos al inventario.
         /// RF-07: solo el Administrador (desde el historial) y además con su NIP como confirmación (RNF-13).
         /// </summary>
-        public (bool Exito, string Mensaje) CancelarVenta(int idVenta, string motivo, string nipAdministrador)
+        public (bool Exito, string Mensaje) CancelarVenta(int idVenta, string motivo, string nipAdministrador, bool restaurarInventario = true)
         {
             var permiso = Permisos.Verificar(Operacion.CancelarVenta);
             if (!permiso.Exito)
@@ -160,7 +160,7 @@ namespace CapaLogica
                     return (false, "NIP de Administrador incorrecto.");
 
                 string motivoFinal = $"{motivo.Trim()} (autorizó: {nip.NombreAdmin})";
-                return _datos.CancelarVenta(idVenta, nip.IdAdminAutoriza, motivoFinal);
+                return _datos.CancelarVenta(idVenta, nip.IdAdminAutoriza, motivoFinal, restaurarInventario);
             }
             catch (Exception ex)
             {
@@ -169,4 +169,3 @@ namespace CapaLogica
         }
     }
 }
-

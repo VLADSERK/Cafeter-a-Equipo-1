@@ -28,7 +28,7 @@ namespace CapaPresentaciòn.Controles.Admin
         private Dictionary<int, decimal> _costosReferencia = new();
 
         // Estado de edición
-        private Ent.Producto? _productoSeleccionado;          // null = producto nuevo sin guardar
+        private Ent.Producto? _productoSeleccionado;
         private List<Ent.DetalleReceta> _recetaEdicion = new();
         private bool _recetaModificada;
         private string? _imagenEdicion;
@@ -60,7 +60,7 @@ namespace CapaPresentaciòn.Controles.Admin
         // Sección inferior derecha: Tabla de receta e insumos
         private ComboBox _cmbNuevoInsumo = null!;
         private TextBox _txtCantidadInsumo = null!;
-        private Label _lblUnidadInsumo = null!;
+        private ComboBox _cmbUnidadInsumo = null!;
         private Button _btnAgregarInsumo = null!;
         private DataGridView _dgvReceta = null!;
         private Label _lblCostoRecetaVal = null!;
@@ -134,11 +134,30 @@ namespace CapaPresentaciòn.Controles.Admin
             foreach (var c in _categorias)
                 _cmbCategoriaProd.Items.Add(c.Nombre);
 
+            _cmbUnidadInsumo.Items.Clear();
+            foreach (var u in _unidades.Values.OrderBy(u => u.IdUnidad))
+                _cmbUnidadInsumo.Items.Add(u);
+
             _cmbNuevoInsumo.Items.Clear();
             foreach (var i in _insumos)
                 _cmbNuevoInsumo.Items.Add(i);
             if (_cmbNuevoInsumo.Items.Count > 0)
                 _cmbNuevoInsumo.SelectedIndex = 0;
+        }
+
+        private void SeleccionarUnidadPorDefectoDeInsumo(Ent.Insumo? insumo)
+        {
+            if (insumo == null || _cmbUnidadInsumo.Items.Count == 0)
+                return;
+
+            for (int i = 0; i < _cmbUnidadInsumo.Items.Count; i++)
+            {
+                if (_cmbUnidadInsumo.Items[i] is Ent.UnidadMedida um && um.IdUnidad == insumo.IdUnidad)
+                {
+                    _cmbUnidadInsumo.SelectedIndex = i;
+                    return;
+                }
+            }
         }
 
         // =====================================================================
@@ -300,9 +319,7 @@ namespace CapaPresentaciòn.Controles.Admin
                 Padding = new Padding(6, 0, 6, 0)
             };
 
-            // Columna oculta con el id real del producto en MySQL
             _dgvProductos.Columns.Add(new DataGridViewTextBoxColumn { Name = "colProdId", HeaderText = "Id", Visible = false });
-            // Columnas visibles: Nombre | Categoría | Precio | Estado | Código de barras
             _dgvProductos.Columns.Add(new DataGridViewTextBoxColumn { Name = "colProdNombre", HeaderText = "Nombre", FillWeight = 28 });
             _dgvProductos.Columns.Add(new DataGridViewTextBoxColumn { Name = "colProdCat", HeaderText = "Categoría", FillWeight = 22 });
             _dgvProductos.Columns.Add(new DataGridViewTextBoxColumn { Name = "colProdPrecio", HeaderText = "Precio", FillWeight = 15 });
@@ -345,7 +362,6 @@ namespace CapaPresentaciòn.Controles.Admin
                 BackColor = Color.White
             };
 
-            // Vista previa de foto (clic para cambiarla)
             _picProducto = new PictureBox
             {
                 Location = new Point(24, 22),
@@ -401,7 +417,6 @@ namespace CapaPresentaciòn.Controles.Admin
             _btnGuardarProducto.FlatAppearance.BorderSize = 0;
             _btnGuardarProducto.Click += BtnGuardarProducto_Click;
 
-            // Separador sección receta
             Panel sep = new Panel { Name = "sepReceta", Location = new Point(24, 162), Height = 1, BackColor = TemaCafeteria.BordeSuave };
 
             Label lblRecetaTit = new Label
@@ -413,13 +428,13 @@ namespace CapaPresentaciòn.Controles.Admin
                 AutoSize = true
             };
 
-            // Controles para agregar insumo a la receta
+            // Controles para agregar insumo a la receta (incluye selector de unidad RNF-01)
             _cmbNuevoInsumo = new ComboBox
             {
                 Font = new Font("Segoe UI", 9.5F),
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 Location = new Point(24, 204),
-                Width = 225,
+                Width = 205,
                 DisplayMember = "Nombre"
             };
 
@@ -427,22 +442,22 @@ namespace CapaPresentaciòn.Controles.Admin
             {
                 Font = new Font("Segoe UI", 9.5F),
                 PlaceholderText = "Cant. (0.020)",
-                Location = new Point(258, 204),
-                Width = 98
+                Location = new Point(236, 204),
+                Width = 88
             };
 
-            _lblUnidadInsumo = new Label
+            _cmbUnidadInsumo = new ComboBox
             {
-                Text = "",
                 Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
-                ForeColor = TemaCafeteria.TextoSecundario,
-                Location = new Point(362, 208),
-                AutoSize = true
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Location = new Point(330, 204),
+                Width = 66,
+                DisplayMember = "Abreviatura"
             };
 
             _cmbNuevoInsumo.SelectedIndexChanged += (s, e) =>
             {
-                _lblUnidadInsumo.Text = (_cmbNuevoInsumo.SelectedItem as Ent.Insumo)?.UnidadAbreviatura ?? "";
+                SeleccionarUnidadPorDefectoDeInsumo(_cmbNuevoInsumo.SelectedItem as Ent.Insumo);
             };
 
             _btnAgregarInsumo = new Button
@@ -452,14 +467,13 @@ namespace CapaPresentaciòn.Controles.Admin
                 ForeColor = Color.White,
                 BackColor = TemaCafeteria.CafePrimario,
                 FlatStyle = FlatStyle.Flat,
-                Size = new Size(146, 30),
-                Location = new Point(402, 202),
+                Size = new Size(165, 30),
+                Location = new Point(404, 202),
                 Cursor = Cursors.Hand
             };
             _btnAgregarInsumo.FlatAppearance.BorderSize = 0;
             _btnAgregarInsumo.Click += BtnAgregarInsumo_Click;
 
-            // Tabla de ingredientes de la receta
             _dgvReceta = new DataGridView
             {
                 BackgroundColor = Color.White,
@@ -511,7 +525,6 @@ namespace CapaPresentaciòn.Controles.Admin
                 }
             };
 
-            // Pie financiero de la receta
             _lblCostoRecetaVal = new Label
             {
                 Text = "Costo estimado de receta: $0.00",
@@ -533,7 +546,7 @@ namespace CapaPresentaciòn.Controles.Admin
                 _picProducto, lblNom, _txtNombreProd, lblCod, _txtCodigoBarras,
                 lblCat, _cmbCategoriaProd, lblPrec, _txtPrecioProd, _chkDisponible, _btnGuardarProducto,
                 sep, lblRecetaTit,
-                _cmbNuevoInsumo, _txtCantidadInsumo, _lblUnidadInsumo, _btnAgregarInsumo,
+                _cmbNuevoInsumo, _txtCantidadInsumo, _cmbUnidadInsumo, _btnAgregarInsumo,
                 _dgvReceta, _lblCostoRecetaVal, _lblMargenVal
             });
         }
@@ -579,7 +592,6 @@ namespace CapaPresentaciòn.Controles.Admin
                 conteo++;
             }
 
-            // Volver a marcar el producto que se está editando (sin recargarlo)
             _dgvProductos.ClearSelection();
             if (_productoSeleccionado != null)
             {
@@ -630,7 +642,6 @@ namespace CapaPresentaciòn.Controles.Admin
             _imagenEdicion = prod.ImagenRuta;
             MostrarImagen(_imagenEdicion);
 
-            // Copia de trabajo de la receta (no se guarda hasta presionar "Guardar")
             _recetaEdicion = prod.RecetaActiva
                 .Select(d => new Ent.DetalleReceta
                 {
@@ -685,7 +696,6 @@ namespace CapaPresentaciòn.Controles.Admin
 
             try
             {
-                // Se copia a un Bitmap en memoria para no dejar el archivo bloqueado
                 using var fs = new FileStream(ruta, FileMode.Open, FileAccess.Read);
                 using var img = Image.FromStream(fs);
                 _picProducto.Image = new Bitmap(img);
@@ -738,9 +748,6 @@ namespace CapaPresentaciòn.Controles.Admin
                 return;
 
             _dgvReceta.Rows.Clear();
-
-            // Ingredientes en orden alfabético; se ordena la lista misma para que el botón
-            // "Quitar" de cada fila siga apuntando a su línea (mismo índice).
             CatalogoNegocio.OrdenarLineasReceta(_recetaEdicion);
 
             decimal costoTotal = 0m;
@@ -776,10 +783,6 @@ namespace CapaPresentaciòn.Controles.Admin
                 _lblMargenVal.Left = _cardDetalle.Width - _lblMargenVal.Width - 28;
         }
 
-        /// <summary>
-        /// Costo de una línea de receta usando el costo promedio de los lotes del insumo.
-        /// Devuelve null si el insumo todavía no tiene lotes registrados.
-        /// </summary>
         private decimal? CalcularCostoLinea(Ent.DetalleReceta linea)
         {
             if (!_costosReferencia.TryGetValue(linea.IdInsumo, out decimal costoReferencia))
@@ -805,6 +808,12 @@ namespace CapaPresentaciòn.Controles.Admin
                 return;
             }
 
+            if (_cmbUnidadInsumo.SelectedItem is not Ent.UnidadMedida unidadSeleccionada)
+            {
+                MessageBox.Show("Selecciona una unidad de medida.", "Unidad", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
             if (!EntradaNumerica.TryLeerCantidad(_txtCantidadInsumo.Text, out decimal cantidad, out string errorCantidad) || cantidad <= 0)
             {
                 string mensaje = errorCantidad.Length > 0
@@ -814,15 +823,26 @@ namespace CapaPresentaciòn.Controles.Admin
                 return;
             }
 
+            // RNF-01: rechazar conversiones entre unidades incompatibles (ej. pz con ml)
+            if (_unidades.TryGetValue(insumo.IdUnidad, out var unidadInsumo)
+                && !string.Equals(unidadSeleccionada.Tipo, unidadInsumo.Tipo, StringComparison.OrdinalIgnoreCase))
+            {
+                MessageBox.Show(
+                    $"La unidad \"{unidadSeleccionada.Abreviatura}\" ({unidadSeleccionada.Tipo}) no es compatible con \"{insumo.Nombre}\", " +
+                    $"que se maneja en \"{unidadInsumo.Abreviatura}\" ({unidadInsumo.Tipo}).",
+                    "Unidad incompatible",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+
             var existente = _recetaEdicion.FirstOrDefault(r => r.IdInsumo == insumo.IdInsumo);
             if (existente != null)
             {
-                // Si la línea existente está en otra unidad, se convierte antes de sumar
                 decimal factor = 1m;
-                if (_unidades.TryGetValue(insumo.IdUnidad, out var uInsumo)
-                    && _unidades.TryGetValue(existente.IdUnidad, out var uExistente))
+                if (_unidades.TryGetValue(existente.IdUnidad, out var uExistente))
                 {
-                    factor = CatalogoNegocio.FactorConversion(uInsumo, uExistente);
+                    factor = CatalogoNegocio.FactorConversion(unidadSeleccionada, uExistente);
                 }
                 existente.Cantidad = Ent.Redondeo.Cantidad(existente.Cantidad + cantidad * factor);
             }
@@ -831,10 +851,10 @@ namespace CapaPresentaciòn.Controles.Admin
                 _recetaEdicion.Add(new Ent.DetalleReceta
                 {
                     IdInsumo = insumo.IdInsumo,
-                    IdUnidad = insumo.IdUnidad,
+                    IdUnidad = unidadSeleccionada.IdUnidad,
                     Cantidad = cantidad,
                     NombreInsumo = insumo.Nombre,
-                    UnidadAbreviatura = insumo.UnidadAbreviatura
+                    UnidadAbreviatura = unidadSeleccionada.Abreviatura
                 });
             }
 
@@ -890,7 +910,6 @@ namespace CapaPresentaciòn.Controles.Admin
             {
                 Cursor = Cursors.WaitCursor;
 
-                // 1. Guardar datos del producto (validaciones en CatalogoNegocio)
                 var resProducto = _negocio.GuardarProducto(producto);
                 if (!resProducto.Exito)
                 {
@@ -905,7 +924,6 @@ namespace CapaPresentaciòn.Controles.Admin
                     $"• Producto: {nombre} — {precio.ToString("C2", _culturaMxn)}"
                 };
 
-                // 2. Estado Activo / Inactivo
                 bool estabaActivo = esNuevo || _productoSeleccionado!.Estado == "Activo";
                 if (_chkDisponible.Checked != estabaActivo)
                 {
@@ -922,7 +940,6 @@ namespace CapaPresentaciòn.Controles.Admin
                     resumen.Add($"• Estado: {(_chkDisponible.Checked ? "Activo" : "Inactivo")}");
                 }
 
-                // 3. Receta (se guarda como versión nueva solo si cambió)
                 bool recetaGuardada = false;
                 if (_recetaModificada)
                 {
@@ -953,7 +970,6 @@ namespace CapaPresentaciòn.Controles.Admin
                     resumen.Add("• Receta: sin cambios");
                 }
 
-                // 4. Recargar desde MySQL, conservando la receta si no se pudo guardar
                 bool conservarReceta = _recetaModificada && !recetaGuardada;
                 var recetaPendiente = _recetaEdicion;
 
@@ -1006,20 +1022,26 @@ namespace CapaPresentaciòn.Controles.Admin
             _cardCatalogo.Bounds = new Rectangle(margenX, topContenido, anchoIzq, altoDisponible);
             _cardDetalle.Bounds = new Rectangle(margenX + anchoIzq + gap, topContenido, anchoDer, altoDisponible);
 
-            // Controles internos panel izquierdo
             _btnNuevoProducto.Location = new Point(anchoIzq - _btnNuevoProducto.Width - 18, 16);
             _txtBuscarProd.Width = anchoIzq - 36;
             _cmbFiltroCat.Width = anchoIzq - 36;
             _dgvProductos.Bounds = new Rectangle(14, 144, anchoIzq - 28, altoDisponible - 160);
 
-            // Controles internos panel derecho
             if (_cardDetalle.Controls["sepReceta"] is Panel sep)
                 sep.Width = anchoDer - 48;
+
+            // Fila de captura de receta distribuida al ancho disponible
+            int anchoDerInterno = anchoDer - 48;
+            _btnAgregarInsumo.Location = new Point(24 + anchoDerInterno - _btnAgregarInsumo.Width, 202);
+            _cmbUnidadInsumo.Location = new Point(_btnAgregarInsumo.Left - _cmbUnidadInsumo.Width - 8, 204);
+            _txtCantidadInsumo.Location = new Point(_cmbUnidadInsumo.Left - _txtCantidadInsumo.Width - 8, 204);
+            _cmbNuevoInsumo.Location = new Point(24, 204);
+            _cmbNuevoInsumo.Width = Math.Max(140, _txtCantidadInsumo.Left - 24 - 8);
 
             int altoPieReceta = 44;
             int yTablaReceta = 244;
             int altoTablaReceta = Math.Max(150, altoDisponible - yTablaReceta - altoPieReceta - 14);
-            _dgvReceta.Bounds = new Rectangle(24, yTablaReceta, anchoDer - 48, altoTablaReceta);
+            _dgvReceta.Bounds = new Rectangle(24, yTablaReceta, anchoDerInterno, altoTablaReceta);
 
             int yPie = yTablaReceta + altoTablaReceta + 12;
             _lblCostoRecetaVal.Location = new Point(24, yPie);

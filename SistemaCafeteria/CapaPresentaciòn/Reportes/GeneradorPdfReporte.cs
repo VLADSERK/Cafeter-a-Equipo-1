@@ -1,140 +1,56 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
-using System.Drawing.Printing;
+using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Threading;
+using System.Text;
 using CapaEntidades;
 
 namespace CapaPresentaciòn.Reportes
 {
     /// <summary>
-    /// Exporta el reporte financiero a PDF (RIU-06) con la impresora "Microsoft Print to PDF",
-    /// incluida en Windows 11 (RNF-12), sin dependencias externas.
-    /// Hoja carta horizontal, encabezado y pie en cada página y tablas paginadas
-    /// que repiten su encabezado al continuar en la página siguiente.
+    /// Exporta el reporte financiero a PDF (RIU-06, RNF-12) generando el archivo PDF
+    /// directamente en código sin depender de la cola de impresión ni del servidor RPC de Windows.
     /// </summary>
     public static class GeneradorPdfReporte
     {
-        public const string ImpresoraPdf = "Microsoft Print to PDF";
+        private const float AnchoPagina = 792f;  // Carta horizontal (11 in * 72 pt)
+        private const float AltoPagina = 612f;   // Carta horizontal (8.5 in * 72 pt)
+        private const float MargenIzq = 36f;
+        private const float MargenDer = 36f;
+        private const float MargenSup = 36f;
+        private const float MargenInf = 36f;
 
-        public static bool ImpresoraDisponible() =>
-            PrinterSettings.InstalledPrinters.Cast<string>()
-                .Any(p => string.Equals(p, ImpresoraPdf, StringComparison.OrdinalIgnoreCase));
+        public static bool ImpresoraDisponible() => true;
 
         /// <summary>
         /// Genera el PDF. secciones vacío o null = reporte completo (resumen + 5.1 a 5.4).
-        /// Devuelve false si Windows no terminó de escribir el archivo en el tiempo de espera.
         /// </summary>
         public static bool Exportar(ReporteFinanciero reporte, string rutaPdf, IReadOnlyCollection<SeccionReporte>? secciones = null)
         {
-            if (!ImpresoraDisponible())
-                throw new InvalidOperationException(
-                    $"No se encontró la impresora \"{ImpresoraPdf}\". Actívala en Windows: Configuración > Bluetooth y dispositivos > Impresoras y escáneres.");
+            if (reporte == null)
+                throw new ArgumentNullException(nameof(reporte));
+            if (string.IsNullOrWhiteSpace(rutaPdf))
+                throw new ArgumentException("La ruta del archivo PDF no es válida.", nameof(rutaPdf));
 
             var lista = (secciones == null || secciones.Count == 0)
                 ? Enum.GetValues<SeccionReporte>().ToList()
                 : secciones.ToList();
 
             var elementos = ConstruirElementos(reporte, lista);
+            var paginas = PaginarElementos(reporte, elementos);
+            byte[] pdfBytes = ConstruirPdfBytes(reporte, paginas);
 
-            if (File.Exists(rutaPdf))
-                File.Delete(rutaPdf);
+            string? carpeta = Path.GetDirectoryName(rutaPdf);
+            if (!string.IsNullOrEmpty(carpeta) && !Directory.Exists(carpeta))
+                Directory.CreateDirectory(carpeta);
 
-            using var fuentes = new Fuentes();
-            using var pd = new PrintDocument
-            {
-                DocumentName = Path.GetFileNameWithoutExtension(rutaPdf),
-                PrintController = new StandardPrintController()   // sin ventana "Imprimiendo…"
-            };
-            pd.PrinterSettings.PrinterName = ImpresoraPdf;
-            pd.PrinterSettings.PrintToFile = true;
-            pd.PrinterSettings.PrintFileName = rutaPdf;
-            pd.DefaultPageSettings.Landscape = true;
-            pd.DefaultPageSettings.Margins = new Margins(45, 45, 40, 40);
-
-            int indice = 0;
-            int pagina = 0;
-            TablaReporte? tablaEnCurso = null;
-
-            pd.PrintPage += (s, e) =>
-            {
-                var g = e.Graphics!;
-                var area = e.MarginBounds;
-                pagina++;
-
-                float y = DibujarEncabezado(g, area, reporte, fuentes);
-                float limite = area.Bottom - 22;   // espacio del pie
-
-                // Si una tabla quedó partida, repetir su encabezado
-                if (tablaEnCurso != null && indice < elementos.Count &&
-                    (elementos[indice].Tipo == TipoElemento.Fila || elementos[indice].Tipo == TipoElemento.Total))
-                    y = DibujarEncabezadoTabla(g, area, y, tablaEnCurso, fuentes);
-
-                while (indice < elementos.Count)
-                {
-                    var el = elementos[indice];
-                    float alto = AltoRequerido(el);
-
-                    if (y + alto > limite)
-                    {
-                        // Un título de sección nunca queda solo al final de la hoja
-                        if (y > area.Top + 80)
-                            break;
-                    }
-
-                    switch (el.Tipo)
-                    {
-                        case TipoElemento.Titulo:
-                            y += 6;
-                            g.DrawString(el.Texto, fuentes.Seccion, Brushes.Black, area.Left, y);
-                            y += 22;
-                            break;
-
-                        case TipoElemento.Parrafo:
-                            var rect = new RectangleF(area.Left, y, area.Width, 30);
-                            g.DrawString(el.Texto, fuentes.Texto, Brushes.DimGray, rect);
-                            y += g.MeasureString(el.Texto, fuentes.Texto, area.Width).Height + 4;
-                            break;
-
-                        case TipoElemento.EncabezadoTabla:
-                            tablaEnCurso = el.Tabla;
-                            y = DibujarEncabezadoTabla(g, area, y, el.Tabla!, fuentes);
-                            break;
-
-                        case TipoElemento.Fila:
-                            y = DibujarFila(g, area, y, el.Tabla!, el.Celdas!, false, fuentes);
-                            break;
-
-                        case TipoElemento.Total:
-                            y = DibujarFila(g, area, y, el.Tabla!, el.Celdas!, true, fuentes);
-                            tablaEnCurso = null;
-                            break;
-
-                        case TipoElemento.Vacio:
-                            g.DrawString(el.Texto, fuentes.Texto, Brushes.Gray, area.Left + 6, y + 3);
-                            y += 20;
-                            tablaEnCurso = null;
-                            break;
-
-                        case TipoElemento.Espacio:
-                            y += 14;
-                            break;
-                    }
-                    indice++;
-                }
-
-                DibujarPie(g, area, pagina, fuentes);
-                e.HasMorePages = indice < elementos.Count;
-            };
-
-            pd.Print();
-            return EsperarArchivo(rutaPdf, TimeSpan.FromSeconds(15));
+            File.WriteAllBytes(rutaPdf, pdfBytes);
+            return File.Exists(rutaPdf) && new FileInfo(rutaPdf).Length > 0;
         }
 
         // =====================================================================
-        // CONTENIDO
+        // CONTENIDO Y PAGINACIÓN
         // =====================================================================
 
         private enum TipoElemento { Titulo, Parrafo, EncabezadoTabla, Fila, Total, Vacio, Espacio }
@@ -147,11 +63,25 @@ namespace CapaPresentaciòn.Reportes
             public string[]? Celdas { get; init; }
         }
 
+        private sealed class LineaDibujo
+        {
+            public float X { get; init; }
+            public float Y { get; init; }
+            public float Ancho { get; init; }
+            public float Alto { get; init; }
+            public string Texto { get; init; } = string.Empty;
+            public bool Negrita { get; init; }
+            public float TamanoFuente { get; init; } = 8.5f;
+            public bool AlinearDerecha { get; init; }
+            public (float R, float G, float B) ColorTexto { get; init; } = (0.12f, 0.12f, 0.12f);
+            public (float R, float G, float B)? Fondo { get; init; }
+            public bool LineaInferior { get; init; }
+        }
+
         private static List<Elemento> ConstruirElementos(ReporteFinanciero r, List<SeccionReporte> secciones)
         {
             var elementos = new List<Elemento>();
 
-            // Resumen consolidado: todas las filas en el reporte completo, solo la de la sección si es individual
             var resumen = TablasReporte.Resumen(r);
             var nombres = secciones.Select(TablasReporte.NombreSeccion).ToHashSet();
             var resumenFiltrado = new TablaReporte
@@ -196,169 +126,430 @@ namespace CapaPresentaciòn.Reportes
 
         private static float AltoRequerido(Elemento el) => el.Tipo switch
         {
-            TipoElemento.Titulo => 28 + 18 + 22 + 18,    // título + descripción + encabezado + 1 fila (evita títulos huérfanos)
-            TipoElemento.EncabezadoTabla => 22 + 18,
-            TipoElemento.Parrafo => 18,
-            TipoElemento.Espacio => 14,
-            TipoElemento.Vacio => 20,
-            _ => 18
+            TipoElemento.Titulo => 22f + 16f + 22f + 18f,
+            TipoElemento.EncabezadoTabla => 22f + 18f,
+            TipoElemento.Parrafo => 16f,
+            TipoElemento.Espacio => 12f,
+            TipoElemento.Vacio => 20f,
+            TipoElemento.Total => 20f,
+            _ => 18f
         };
 
-        // =====================================================================
-        // DIBUJO
-        // =====================================================================
-
-        private sealed class Fuentes : IDisposable
+        private static List<List<LineaDibujo>> PaginarElementos(ReporteFinanciero reporte, List<Elemento> elementos)
         {
-            public readonly Font Marca = new("Segoe UI", 9F, FontStyle.Bold);
-            public readonly Font Titulo = new("Segoe UI", 15F, FontStyle.Bold);
-            public readonly Font Seccion = new("Segoe UI", 11F, FontStyle.Bold);
-            public readonly Font Texto = new("Segoe UI", 8.5F, FontStyle.Regular);
-            public readonly Font Celda = new("Segoe UI", 8F, FontStyle.Regular);
-            public readonly Font CeldaNegrita = new("Segoe UI", 8F, FontStyle.Bold);
-            public readonly Pen Linea = new(Color.FromArgb(215, 210, 203), 1);
-            public readonly SolidBrush FondoEncabezado = new(Color.FromArgb(245, 242, 238));
-            public readonly SolidBrush FondoTotal = new(Color.FromArgb(239, 230, 220));
-            public readonly SolidBrush Cafe = new(Color.FromArgb(84, 55, 38));
+            var paginas = new List<List<LineaDibujo>>();
+            float anchoUtil = AnchoPagina - MargenIzq - MargenDer;
+            float topContenido = AltoPagina - MargenSup - 58f;
+            float bottomLimite = MargenInf + 26f;
 
-            public void Dispose()
+            int indice = 0;
+            TablaReporte? tablaEnCurso = null;
+
+            while (indice < elementos.Count)
             {
-                foreach (var d in new IDisposable[] { Marca, Titulo, Seccion, Texto, Celda, CeldaNegrita, Linea, FondoEncabezado, FondoTotal, Cafe })
-                    d.Dispose();
+                var lineas = new List<LineaDibujo>();
+                float y = topContenido;
+
+                if (tablaEnCurso != null && indice < elementos.Count &&
+                    (elementos[indice].Tipo == TipoElemento.Fila || elementos[indice].Tipo == TipoElemento.Total))
+                {
+                    y = AgregarEncabezadoTabla(lineas, MargenIzq, y, anchoUtil, tablaEnCurso);
+                }
+
+                while (indice < elementos.Count)
+                {
+                    var el = elementos[indice];
+                    float alto = AltoRequerido(el);
+
+                    if (y - alto < bottomLimite && y < topContenido - 10f)
+                        break;
+
+                    switch (el.Tipo)
+                    {
+                        case TipoElemento.Titulo:
+                            y -= 6f;
+                            lineas.Add(new LineaDibujo
+                            {
+                                X = MargenIzq,
+                                Y = y - 14f,
+                                Ancho = anchoUtil,
+                                Alto = 18f,
+                                Texto = el.Texto,
+                                Negrita = true,
+                                TamanoFuente = 11f,
+                                ColorTexto = (0.10f, 0.10f, 0.10f)
+                            });
+                            y -= 20f;
+                            break;
+
+                        case TipoElemento.Parrafo:
+                            lineas.Add(new LineaDibujo
+                            {
+                                X = MargenIzq,
+                                Y = y - 12f,
+                                Ancho = anchoUtil,
+                                Alto = 15f,
+                                Texto = el.Texto,
+                                Negrita = false,
+                                TamanoFuente = 8.5f,
+                                ColorTexto = (0.38f, 0.38f, 0.38f)
+                            });
+                            y -= 16f;
+                            break;
+
+                        case TipoElemento.EncabezadoTabla:
+                            tablaEnCurso = el.Tabla;
+                            y = AgregarEncabezadoTabla(lineas, MargenIzq, y, anchoUtil, el.Tabla!);
+                            break;
+
+                        case TipoElemento.Fila:
+                            y = AgregarFila(lineas, MargenIzq, y, anchoUtil, el.Tabla!, el.Celdas!, esTotal: false);
+                            break;
+
+                        case TipoElemento.Total:
+                            y = AgregarFila(lineas, MargenIzq, y, anchoUtil, el.Tabla!, el.Celdas!, esTotal: true);
+                            tablaEnCurso = null;
+                            break;
+
+                        case TipoElemento.Vacio:
+                            lineas.Add(new LineaDibujo
+                            {
+                                X = MargenIzq + 6f,
+                                Y = y - 13f,
+                                Ancho = anchoUtil - 12f,
+                                Alto = 16f,
+                                Texto = el.Texto,
+                                Negrita = false,
+                                TamanoFuente = 8.5f,
+                                ColorTexto = (0.45f, 0.45f, 0.45f),
+                                LineaInferior = true
+                            });
+                            y -= 18f;
+                            tablaEnCurso = null;
+                            break;
+
+                        case TipoElemento.Espacio:
+                            y -= 12f;
+                            break;
+                    }
+
+                    indice++;
+                }
+
+                paginas.Add(lineas);
             }
+
+            if (paginas.Count == 0)
+                paginas.Add(new List<LineaDibujo>());
+
+            return paginas;
         }
 
-        private static float DibujarEncabezado(Graphics g, Rectangle area, ReporteFinanciero r, Fuentes f)
+        private static float[] AnchosColumnas(float anchoTotal, TablaReporte t)
         {
-            float y = area.Top;
-            g.DrawString("SISTEMA DE GESTIÓN DE CAFETERÍA", f.Marca, f.Cafe, area.Left, y);
-            y += 16;
-            g.DrawString("Reporte Financiero y Analítico", f.Titulo, Brushes.Black, area.Left, y);
-            y += 28;
-            g.DrawString($"Periodo: {r.Desde:dd/MM/yyyy} al {r.Hasta:dd/MM/yyyy}   ·   Generado: {r.GeneradoEn:dd/MM/yyyy HH:mm}   ·   Importes en pesos mexicanos (MXN)",
-                f.Texto, Brushes.DimGray, area.Left, y);
-            y += 18;
-            g.DrawLine(f.Linea, area.Left, y, area.Right, y);
-            return y + 8;
+            float suma = t.Columnas.Sum(c => c.Peso);
+            return t.Columnas.Select(c => anchoTotal * c.Peso / suma).ToArray();
         }
 
-        private static void DibujarPie(Graphics g, Rectangle area, int pagina, Fuentes f)
+        private static float AgregarEncabezadoTabla(List<LineaDibujo> lineas, float xInicio, float y, float anchoTotal, TablaReporte t)
         {
-            float y = area.Bottom - 14;
-            g.DrawLine(f.Linea, area.Left, y - 4, area.Right, y - 4);
-            g.DrawString("Documento generado automáticamente para control administrativo y auditoría interna (RF-10).",
-                f.Texto, Brushes.Gray, area.Left, y);
-            string textoPagina = $"Página {pagina}";
-            var tam = g.MeasureString(textoPagina, f.Texto);
-            g.DrawString(textoPagina, f.Texto, Brushes.Gray, area.Right - tam.Width, y);
-        }
+            float alto = 20f;
+            var anchos = AnchosColumnas(anchoTotal, t);
+            float x = xInicio;
 
-        private static float[] AnchosColumnas(Rectangle area, TablaReporte t)
-        {
-            float total = t.Columnas.Sum(c => c.Peso);
-            return t.Columnas.Select(c => area.Width * c.Peso / total).ToArray();
-        }
-
-        private static float DibujarEncabezadoTabla(Graphics g, Rectangle area, float y, TablaReporte t, Fuentes f)
-        {
-            float alto = 22;
-            g.FillRectangle(f.FondoEncabezado, area.Left, y, area.Width, alto);
-
-            var anchos = AnchosColumnas(area, t);
-            float x = area.Left;
             for (int i = 0; i < t.Columnas.Count; i++)
             {
-                DibujarCelda(g, t.Columnas[i].Titulo.ToUpperInvariant(), f.CeldaNegrita, Brushes.DimGray,
-                    new RectangleF(x, y, anchos[i], alto), t.Columnas[i].AlinearDerecha);
+                lineas.Add(new LineaDibujo
+                {
+                    X = x,
+                    Y = y - alto,
+                    Ancho = anchos[i],
+                    Alto = alto,
+                    Texto = t.Columnas[i].Titulo.ToUpperInvariant(),
+                    Negrita = true,
+                    TamanoFuente = 8f,
+                    AlinearDerecha = t.Columnas[i].AlinearDerecha,
+                    ColorTexto = (0.35f, 0.35f, 0.35f),
+                    Fondo = (0.96f, 0.95f, 0.93f),
+                    LineaInferior = true
+                });
                 x += anchos[i];
             }
-            return y + alto;
+
+            return y - alto;
         }
 
-        private static float DibujarFila(Graphics g, Rectangle area, float y, TablaReporte t, string[] celdas, bool esTotal, Fuentes f)
+        private static float AgregarFila(List<LineaDibujo> lineas, float xInicio, float y, float anchoTotal, TablaReporte t, string[] celdas, bool esTotal)
         {
-            float alto = 18;
-            if (esTotal)
-                g.FillRectangle(f.FondoTotal, area.Left, y, area.Width, alto);
+            float alto = esTotal ? 20f : 17f;
+            var anchos = AnchosColumnas(anchoTotal, t);
+            float x = xInicio;
 
-            var anchos = AnchosColumnas(area, t);
-            float x = area.Left;
             for (int i = 0; i < t.Columnas.Count && i < celdas.Length; i++)
             {
-                Brush color = Brushes.Black;
+                string texto = celdas[i] ?? string.Empty;
+                var color = esTotal ? (0.10f, 0.10f, 0.10f) : (0.15f, 0.15f, 0.15f);
                 if (!esTotal && i == t.ColumnaEstado)
-                    color = ColorEstado(celdas[i]);
+                    color = ColorEstadoPdf(texto);
 
-                // En la fila de totales, un texto ocupa también las celdas vacías que le siguen
                 float ancho = anchos[i];
                 int ultima = i;
-                if (esTotal && celdas[i].Length > 0)
+                if (esTotal && texto.Length > 0)
                 {
-                    while (ultima + 1 < t.Columnas.Count && ultima + 1 < celdas.Length && celdas[ultima + 1].Length == 0)
+                    while (ultima + 1 < t.Columnas.Count && ultima + 1 < celdas.Length && string.IsNullOrEmpty(celdas[ultima + 1]))
                     {
                         ultima++;
                         ancho += anchos[ultima];
                     }
                 }
 
-                DibujarCelda(g, celdas[i], esTotal || i == 0 ? f.CeldaNegrita : f.Celda, color,
-                    new RectangleF(x, y, ancho, alto), t.Columnas[i].AlinearDerecha && ultima == i);
+                lineas.Add(new LineaDibujo
+                {
+                    X = x,
+                    Y = y - alto,
+                    Ancho = ancho,
+                    Alto = alto,
+                    Texto = texto,
+                    Negrita = esTotal || i == 0,
+                    TamanoFuente = 8.2f,
+                    AlinearDerecha = t.Columnas[i].AlinearDerecha && ultima == i,
+                    ColorTexto = color,
+                    Fondo = esTotal ? (0.937f, 0.902f, 0.863f) : null,
+                    LineaInferior = true
+                });
+
                 x += ancho;
                 i = ultima;
             }
 
-            g.DrawLine(f.Linea, area.Left, y + alto, area.Right, y + alto);
-            return y + alto;
+            return y - alto;
         }
 
-        private static void DibujarCelda(Graphics g, string texto, Font fuente, Brush color, RectangleF rect, bool derecha)
+        private static (float R, float G, float B) ColorEstadoPdf(string estado) => estado switch
         {
-            using var formato = new StringFormat
-            {
-                Alignment = derecha ? StringAlignment.Far : StringAlignment.Near,
-                LineAlignment = StringAlignment.Center,
-                Trimming = StringTrimming.EllipsisCharacter,
-                FormatFlags = StringFormatFlags.NoWrap
-            };
-            var interior = new RectangleF(rect.X + 4, rect.Y, rect.Width - 8, rect.Height);
-            g.DrawString(texto, fuente, color, interior, formato);
-        }
-
-        private static Brush ColorEstado(string estado) => estado switch
-        {
-            "Cancelada" or "Rechazada" or "Rojo" => Brushes.Firebrick,
-            "Pendiente" or "Amarillo" => Brushes.DarkGoldenrod,
-            "Blanco" => Brushes.DimGray,
-            _ => Brushes.DarkGreen
+            "Cancelada" or "Rechazada" or "Rojo" => (0.70f, 0.13f, 0.13f),
+            "Pendiente" or "Amarillo" or "Autorizado" => (0.65f, 0.40f, 0.00f),
+            "Actualizado" => (0.12f, 0.39f, 0.85f),
+            "Blanco" => (0.45f, 0.45f, 0.45f),
+            _ => (0.12f, 0.35f, 0.21f)
         };
 
-        /// <summary>El spooler de Windows escribe el PDF de forma asíncrona: se espera a que el archivo exista y esté completo.</summary>
-        private static bool EsperarArchivo(string ruta, TimeSpan espera)
+        // =====================================================================
+        // CONSTRUCCIÓN DE PDF 1.4 PURO (SIN DEPENDENCIA RPC / SPOOLER)
+        // =====================================================================
+
+        private static byte[] ConstruirPdfBytes(ReporteFinanciero reporte, List<List<LineaDibujo>> paginas)
         {
-            var limite = DateTime.Now + espera;
-            long tamanoAnterior = -1;
-            while (DateTime.Now < limite)
+            var inv = CultureInfo.InvariantCulture;
+            var objetos = new List<byte[]>();
+
+            // Objeto 1: Catálogo
+            // Objeto 2: Pages
+            // Objeto 3: Fuente regular (Helvetica)
+            // Objeto 4: Fuente negrita (Helvetica-Bold)
+            objetos.Add(Array.Empty<byte>());
+            objetos.Add(Array.Empty<byte>());
+            objetos.Add(Encoding.ASCII.GetBytes("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"));
+            objetos.Add(Encoding.ASCII.GetBytes("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"));
+
+            var idsPaginas = new List<int>();
+            int totalPaginas = paginas.Count;
+
+            for (int p = 0; p < totalPaginas; p++)
             {
-                if (File.Exists(ruta))
-                {
-                    try
-                    {
-                        long tamano = new FileInfo(ruta).Length;
-                        if (tamano > 0 && tamano == tamanoAnterior)
-                        {
-                            using var fs = new FileStream(ruta, FileMode.Open, FileAccess.Read, FileShare.None);
-                            return true;
-                        }
-                        tamanoAnterior = tamano;
-                    }
-                    catch (IOException)
-                    {
-                        // Todavía lo está escribiendo el spooler
-                    }
-                }
-                Thread.Sleep(250);
+                string streamContenido = ConstruirStreamPagina(reporte, paginas[p], p + 1, totalPaginas, inv);
+                byte[] streamBytes = Encoding.GetEncoding(1252).GetBytes(streamContenido);
+
+                var sbContent = new StringBuilder();
+                sbContent.AppendLine(string.Format(inv, "<< /Length {0} >>", streamBytes.Length));
+                sbContent.AppendLine("stream");
+                byte[] headerStream = Encoding.ASCII.GetBytes(sbContent.ToString());
+                byte[] footerStream = Encoding.ASCII.GetBytes("\nendstream");
+
+                byte[] contentObj = new byte[headerStream.Length + streamBytes.Length + footerStream.Length];
+                Buffer.BlockCopy(headerStream, 0, contentObj, 0, headerStream.Length);
+                Buffer.BlockCopy(streamBytes, 0, contentObj, headerStream.Length, streamBytes.Length);
+                Buffer.BlockCopy(footerStream, 0, contentObj, headerStream.Length + streamBytes.Length, footerStream.Length);
+
+                objetos.Add(contentObj);
+                int idContent = objetos.Count;
+
+                string pageDict = string.Format(inv,
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {0} {1}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {2} 0 R >>",
+                    AnchoPagina.ToString("0.##", inv),
+                    AltoPagina.ToString("0.##", inv),
+                    idContent);
+
+                objetos.Add(Encoding.ASCII.GetBytes(pageDict));
+                idsPaginas.Add(objetos.Count);
             }
-            return File.Exists(ruta) && new FileInfo(ruta).Length > 0;
+
+            string kids = string.Join(" ", idsPaginas.Select(id => $"{id} 0 R"));
+            objetos[1] = Encoding.ASCII.GetBytes(string.Format(inv, "<< /Type /Pages /Kids [{0}] /Count {1} >>", kids, idsPaginas.Count));
+            objetos[0] = Encoding.ASCII.GetBytes("<< /Type /Catalog /Pages 2 0 R >>");
+
+            using var ms = new MemoryStream();
+            void WriteAscii(string s)
+            {
+                byte[] b = Encoding.ASCII.GetBytes(s);
+                ms.Write(b, 0, b.Length);
+            }
+
+            WriteAscii("%PDF-1.4\n");
+            var offsets = new long[objetos.Count + 1];
+
+            for (int i = 0; i < objetos.Count; i++)
+            {
+                int objNum = i + 1;
+                offsets[objNum] = ms.Position;
+                WriteAscii(string.Format(inv, "{0} 0 obj\n", objNum));
+                ms.Write(objetos[i], 0, objetos[i].Length);
+                WriteAscii("\nendobj\n");
+            }
+
+            long xrefPos = ms.Position;
+            WriteAscii(string.Format(inv, "xref\n0 {0}\n", objetos.Count + 1));
+            WriteAscii("0000000000 65535 f \n");
+            for (int i = 1; i <= objetos.Count; i++)
+                WriteAscii(string.Format(inv, "{0:0000000000} 00000 n \n", offsets[i]));
+
+            WriteAscii(string.Format(inv, "trailer\n<< /Size {0} /Root 1 0 R >>\nstartxref\n{1}\n%%EOF", objetos.Count + 1, xrefPos));
+            return ms.ToArray();
+        }
+
+        private static string ConstruirStreamPagina(ReporteFinanciero r, List<LineaDibujo> lineas, int numPagina, int totalPaginas, CultureInfo inv)
+        {
+            var sb = new StringBuilder();
+            float anchoUtil = AnchoPagina - MargenIzq - MargenDer;
+            float yEncabezado = AltoPagina - MargenSup;
+
+            // Encabezado superior
+            AgregarTextoPdf(sb, MargenIzq, yEncabezado - 10f, "SISTEMA DE GESTION DE CAFETERIA", "/F2", 8.5f, (0.33f, 0.21f, 0.15f), inv);
+            AgregarTextoPdf(sb, MargenIzq, yEncabezado - 25f, "Reporte Financiero y Analitico", "/F2", 14f, (0.08f, 0.08f, 0.08f), inv);
+            AgregarTextoPdf(sb, MargenIzq, yEncabezado - 39f,
+                $"Periodo: {r.Desde:dd/MM/yyyy} al {r.Hasta:dd/MM/yyyy}   |   Generado: {r.GeneradoEn:dd/MM/yyyy HH:mm}   |   Importes en MXN",
+                "/F1", 8.2f, (0.38f, 0.38f, 0.38f), inv);
+
+            sb.AppendLine("0.84 0.82 0.80 RG");
+            sb.AppendLine("0.8 w");
+            sb.AppendLine(string.Format(inv, "{0} {1} m {2} {1} l S",
+                MargenIzq.ToString("0.##", inv),
+                (yEncabezado - 45f).ToString("0.##", inv),
+                (MargenIzq + anchoUtil).ToString("0.##", inv)));
+
+            // Elementos paginados
+            foreach (var l in lineas)
+            {
+                if (l.Fondo.HasValue)
+                {
+                    var f = l.Fondo.Value;
+                    sb.AppendLine(string.Format(inv, "{0} {1} {2} rg",
+                        f.R.ToString("0.###", inv), f.G.ToString("0.###", inv), f.B.ToString("0.###", inv)));
+                    sb.AppendLine(string.Format(inv, "{0} {1} {2} {3} re f",
+                        l.X.ToString("0.##", inv), l.Y.ToString("0.##", inv),
+                        l.Ancho.ToString("0.##", inv), l.Alto.ToString("0.##", inv)));
+                }
+
+                if (!string.IsNullOrEmpty(l.Texto))
+                {
+                    float padX = 4f;
+                    float estAnchoTexto = EstimarAnchoTexto(l.Texto, l.TamanoFuente, l.Negrita);
+                    float maxAncho = Math.Max(10f, l.Ancho - (padX * 2f));
+                    string textoMostrado = estAnchoTexto > maxAncho ? TruncarTexto(l.Texto, l.TamanoFuente, l.Negrita, maxAncho) : l.Texto;
+                    float anchoReal = EstimarAnchoTexto(textoMostrado, l.TamanoFuente, l.Negrita);
+
+                    float tx = l.AlinearDerecha
+                        ? (l.X + l.Ancho - padX - anchoReal)
+                        : (l.X + padX);
+                    float ty = l.Y + ((l.Alto - l.TamanoFuente) * 0.5f) + 1f;
+
+                    AgregarTextoPdf(sb, tx, ty, textoMostrado, l.Negrita ? "/F2" : "/F1", l.TamanoFuente, l.ColorTexto, inv);
+                }
+
+                if (l.LineaInferior)
+                {
+                    sb.AppendLine("0.84 0.82 0.80 RG");
+                    sb.AppendLine("0.5 w");
+                    sb.AppendLine(string.Format(inv, "{0} {1} m {2} {1} l S",
+                        l.X.ToString("0.##", inv),
+                        l.Y.ToString("0.##", inv),
+                        (l.X + l.Ancho).ToString("0.##", inv)));
+                }
+            }
+
+            // Pie de página
+            float yPie = MargenInf + 14f;
+            sb.AppendLine("0.84 0.82 0.80 RG");
+            sb.AppendLine("0.6 w");
+            sb.AppendLine(string.Format(inv, "{0} {1} m {2} {1} l S",
+                MargenIzq.ToString("0.##", inv),
+                (yPie + 6f).ToString("0.##", inv),
+                (MargenIzq + anchoUtil).ToString("0.##", inv)));
+
+            AgregarTextoPdf(sb, MargenIzq, yPie - 4f,
+                "Documento generado automaticamente para control administrativo y auditoria interna (RF-10).",
+                "/F1", 8f, (0.45f, 0.45f, 0.45f), inv);
+
+            string textoPag = $"Pagina {numPagina} de {totalPaginas}";
+            float anchoPag = EstimarAnchoTexto(textoPag, 8f, false);
+            AgregarTextoPdf(sb, MargenIzq + anchoUtil - anchoPag, yPie - 4f, textoPag, "/F1", 8f, (0.45f, 0.45f, 0.45f), inv);
+
+            return sb.ToString();
+        }
+
+        private static void AgregarTextoPdf(StringBuilder sb, float x, float y, string texto, string fuente, float tamano, (float R, float G, float B) color, CultureInfo inv)
+        {
+            sb.AppendLine("BT");
+            sb.AppendLine(string.Format(inv, "{0} {1} Tf", fuente, tamano.ToString("0.##", inv)));
+            sb.AppendLine(string.Format(inv, "{0} {1} {2} rg",
+                color.R.ToString("0.###", inv), color.G.ToString("0.###", inv), color.B.ToString("0.###", inv)));
+            sb.AppendLine(string.Format(inv, "{0} {1} Td", x.ToString("0.##", inv), y.ToString("0.##", inv)));
+            sb.AppendLine($"({EscaparPdf(NormalizarTextoWin1252(texto))}) Tj");
+            sb.AppendLine("ET");
+        }
+
+        private static float EstimarAnchoTexto(string texto, float tamanoFuente, bool negrita)
+        {
+            float factor = negrita ? 0.50f : 0.46f;
+            return (texto?.Length ?? 0) * tamanoFuente * factor;
+        }
+
+        private static string TruncarTexto(string texto, float tamanoFuente, bool negrita, float maxAncho)
+        {
+            if (string.IsNullOrEmpty(texto)) return string.Empty;
+            const string sufijo = "...";
+            float anchoSufijo = EstimarAnchoTexto(sufijo, tamanoFuente, negrita);
+            if (anchoSufijo >= maxAncho) return sufijo;
+
+            int len = texto.Length;
+            while (len > 0 && EstimarAnchoTexto(texto.Substring(0, len), tamanoFuente, negrita) + anchoSufijo > maxAncho)
+                len--;
+
+            return len > 0 ? texto.Substring(0, len) + sufijo : sufijo;
+        }
+
+        private static string NormalizarTextoWin1252(string texto)
+        {
+            if (string.IsNullOrEmpty(texto)) return string.Empty;
+            return texto
+                .Replace('—', '-')
+                .Replace('–', '-')
+                .Replace('•', '*')
+                .Replace('·', '|')
+                .Replace('“', '"')
+                .Replace('”', '"')
+                .Replace('’', '\'');
+        }
+
+        private static string EscaparPdf(string texto)
+        {
+            if (string.IsNullOrEmpty(texto)) return string.Empty;
+            return texto
+                .Replace("\\", "\\\\")
+                .Replace("(", "\\(")
+                .Replace(")", "\\)")
+                .Replace("\r", " ")
+                .Replace("\n", " ");
         }
     }
 }

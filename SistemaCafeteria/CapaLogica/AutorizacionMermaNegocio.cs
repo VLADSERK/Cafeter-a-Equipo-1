@@ -19,6 +19,16 @@ namespace CapaLogica
             return _datos.ObtenerMermasPendientes();
         }
 
+        /// <summary>Mermas autorizadas disponibles para reversión (RNF-07).</summary>
+        public List<Merma> ObtenerAutorizadas()
+        {
+            var permiso = Permisos.Verificar(Operacion.AutorizarMerma);
+            if (!permiso.Exito)
+                throw new UnauthorizedAccessException(permiso.Mensaje);
+
+            return _datos.ObtenerMermasAutorizadas();
+        }
+
         public (bool Exito, string Mensaje) ResolverSolicitud(int idMerma, bool aprobar, string? observaciones)
         {
             var permiso = Permisos.Verificar(Operacion.AutorizarMerma);
@@ -41,6 +51,32 @@ namespace CapaLogica
             catch (Exception ex)
             {
                 return (false, $"Error al procesar la autorización en MySQL:\n{ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Revierte una merma autorizada dejando rastro vinculante en MovimientoInventario (RNF-07).
+        /// </summary>
+        public (bool Exito, string Mensaje) RevertirMerma(int idMerma, string motivo, int idAdminAutoriza, string nombreAdmin)
+        {
+            var permiso = Permisos.Verificar(Operacion.AutorizarMerma);
+            if (!permiso.Exito)
+                return permiso;
+
+            if (idMerma <= 0)
+                return (false, "Selecciona una merma válida de la lista.");
+
+            if (string.IsNullOrWhiteSpace(motivo) || motivo.Trim().Length < 5)
+                return (false, "Escribe el motivo de la reversión (mínimo 5 caracteres).");
+
+            try
+            {
+                string motivoFinal = $"{motivo.Trim()} (autorizó: {nombreAdmin})";
+                return _datos.RevertirMerma(idMerma, idAdminAutoriza, motivoFinal);
+            }
+            catch (Exception ex)
+            {
+                return (false, $"Error al revertir la merma en MySQL:\n{ex.Message}");
             }
         }
     }

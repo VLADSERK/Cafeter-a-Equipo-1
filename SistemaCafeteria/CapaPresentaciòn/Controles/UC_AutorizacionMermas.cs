@@ -12,8 +12,12 @@ namespace CapaPresentaciòn.Controles.Admin
 {
     public partial class UC_AutorizacionMermas : UserControl
     {
+        private const string FiltroPendientes = "Pendientes de autorización";
+        private const string FiltroAutorizadas = "Autorizadas (revertir)";
+
         private readonly AutorizacionMermaNegocio _mermaNegocio = new();
-        private List<Merma> _solicitudesPendientes = new();
+        private List<Merma> _solicitudesMostradas = new();
+        private int _totalPendientes;
         private readonly CultureInfo _culturaMxn = CultureInfo.GetCultureInfo("es-MX");
 
         // Barra superior
@@ -27,6 +31,7 @@ namespace CapaPresentaciòn.Controles.Admin
         // Barra de herramientas
         private Panel _pnlToolbar = null!;
         private TextBox _txtBuscar = null!;
+        private ComboBox _cmbFiltroEstado = null!;
         private ComboBox _cmbFiltroMotivo = null!;
         private Button _btnFiltrar = null!;
 
@@ -37,21 +42,28 @@ namespace CapaPresentaciòn.Controles.Admin
 
         public UC_AutorizacionMermas()
         {
-          
             ConfigurarInterfaz();
             CargarSolicitudesDesdeMysql();
         }
+
+        private bool ViendoAutorizadas =>
+            (_cmbFiltroEstado?.SelectedItem?.ToString() ?? FiltroPendientes) == FiltroAutorizadas;
 
         private void CargarSolicitudesDesdeMysql()
         {
             try
             {
-                _solicitudesPendientes = _mermaNegocio.ObtenerPendientes();
+                var pendientes = _mermaNegocio.ObtenerPendientes();
+                _totalPendientes = pendientes.Count;
+                _solicitudesMostradas = ViendoAutorizadas
+                    ? _mermaNegocio.ObtenerAutorizadas()
+                    : pendientes;
+
                 ActualizarTablaYContadores();
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"No se pudieron cargar las solicitudes pendientes desde MySQL:\n{ex.Message}",
+                MessageBox.Show($"No se pudieron cargar las solicitudes desde MySQL:\n{ex.Message}",
                     "Error de conexión", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
@@ -86,7 +98,7 @@ namespace CapaPresentaciòn.Controles.Admin
 
             _lblTitulo = new Label
             {
-                Text = "Autorización de mermas",
+                Text = "Autorización y reversión de mermas",
                 Font = new Font("Segoe UI", 18.5F, FontStyle.Bold),
                 ForeColor = TemaCafeteria.TextoOscuro,
                 Location = new Point(32, 36),
@@ -95,7 +107,7 @@ namespace CapaPresentaciòn.Controles.Admin
 
             _lblSubtitulo = new Label
             {
-                Text = "Revisa y autoriza las pérdidas de inventario registradas por el personal",
+                Text = "Revisa, autoriza o revierte pérdidas de inventario dejando trazabilidad completa en el kardex",
                 Font = new Font("Segoe UI", 9.5F, FontStyle.Regular),
                 ForeColor = TemaCafeteria.TextoSecundario,
                 Location = new Point(34, 72),
@@ -143,7 +155,7 @@ namespace CapaPresentaciòn.Controles.Admin
             {
                 Name = "pnlBuscar",
                 Location = new Point(0, 4),
-                Size = new Size(340, 38),
+                Size = new Size(260, 38),
                 BackColor = Color.White,
                 BorderStyle = BorderStyle.FixedSingle
             };
@@ -165,16 +177,26 @@ namespace CapaPresentaciòn.Controles.Admin
                 BackColor = Color.White,
                 PlaceholderText = "Buscar insumo o lote...",
                 Location = new Point(34, 9),
-                Width = 294
+                Width = 214
             };
             _txtBuscar.TextChanged += (s, e) => ActualizarTablaYContadores();
             pnlBuscar.Controls.AddRange(new Control[] { lblLupa, _txtBuscar });
+
+            _cmbFiltroEstado = new ComboBox
+            {
+                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Width = 215
+            };
+            _cmbFiltroEstado.Items.AddRange(new object[] { FiltroPendientes, FiltroAutorizadas });
+            _cmbFiltroEstado.SelectedIndex = 0;
+            _cmbFiltroEstado.SelectedIndexChanged += (s, e) => CargarSolicitudesDesdeMysql();
 
             _cmbFiltroMotivo = new ComboBox
             {
                 Font = new Font("Segoe UI", 9.5F),
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                Width = 230
+                Width = 195
             };
             _cmbFiltroMotivo.Items.Add("Todos los motivos");
             _cmbFiltroMotivo.Items.AddRange(MermaNegocio.Motivos);
@@ -195,7 +217,7 @@ namespace CapaPresentaciòn.Controles.Admin
             _btnFiltrar.FlatAppearance.BorderSize = 1;
             _btnFiltrar.Click += (s, e) => CargarSolicitudesDesdeMysql();
 
-            _pnlToolbar.Controls.AddRange(new Control[] { pnlBuscar, _cmbFiltroMotivo, _btnFiltrar });
+            _pnlToolbar.Controls.AddRange(new Control[] { pnlBuscar, _cmbFiltroEstado, _cmbFiltroMotivo, _btnFiltrar });
 
             // 3. Tarjeta con Tabla de Solicitudes
             _cardTabla = new PanelRedondeado
@@ -208,7 +230,7 @@ namespace CapaPresentaciòn.Controles.Admin
 
             _lblPieConteo = new Label
             {
-                Text = "Mostrando 0 de 0 solicitudes",
+                Text = "Mostrando 0 de 0 registros",
                 Font = new Font("Segoe UI", 9F, FontStyle.Regular),
                 ForeColor = TemaCafeteria.TextoSecundario,
                 AutoSize = true
@@ -276,7 +298,7 @@ namespace CapaPresentaciòn.Controles.Admin
                 Name = "colAccion",
                 HeaderText = "ACCIONES",
                 Text = "Revisar",
-                UseColumnTextForButtonValue = true,
+                UseColumnTextForButtonValue = false,
                 FlatStyle = FlatStyle.Flat,
                 FillWeight = 10
             };
@@ -295,6 +317,13 @@ namespace CapaPresentaciòn.Controles.Admin
                 {
                     e.CellStyle!.Font = new Font("Segoe UI", 9.5F, FontStyle.Bold);
                 }
+                else if (e.ColumnIndex == _dgvSolicitudes.Columns["colAccion"]!.Index)
+                {
+                    e.CellStyle!.BackColor = ViendoAutorizadas
+                        ? ColorTranslator.FromHtml("#B26A00")
+                        : ColorTranslator.FromHtml("#1E64D8");
+                    e.CellStyle.ForeColor = Color.White;
+                }
             };
 
             _dgvSolicitudes.CellContentClick += (s, e) =>
@@ -303,10 +332,13 @@ namespace CapaPresentaciòn.Controles.Admin
                 {
                     if (int.TryParse(_dgvSolicitudes.Rows[e.RowIndex].Cells["colIdMerma"].Value?.ToString(), out int idMerma))
                     {
-                        var solicitud = _solicitudesPendientes.FirstOrDefault(x => x.IdMerma == idMerma);
+                        var solicitud = _solicitudesMostradas.FirstOrDefault(x => x.IdMerma == idMerma);
                         if (solicitud != null)
                         {
-                            AbrirModalRevisionSolicitud(solicitud);
+                            if (ViendoAutorizadas)
+                                AbrirModalReversionMerma(solicitud);
+                            else
+                                AbrirModalRevisionSolicitud(solicitud);
                         }
                     }
                 }
@@ -317,11 +349,12 @@ namespace CapaPresentaciòn.Controles.Admin
         {
             string busqueda = Busqueda.Normalizar(_txtBuscar.Text);
             string motivoFiltro = _cmbFiltroMotivo.SelectedItem?.ToString() ?? "Todos los motivos";
+            string textoBoton = ViendoAutorizadas ? "Revertir" : "Revisar";
 
             _dgvSolicitudes.Rows.Clear();
             int mostradas = 0;
 
-            foreach (var sol in _solicitudesPendientes)
+            foreach (var sol in _solicitudesMostradas)
             {
                 if (motivoFiltro != "Todos los motivos" && sol.Motivo != motivoFiltro)
                     continue;
@@ -337,18 +370,20 @@ namespace CapaPresentaciòn.Controles.Admin
                     sol.Motivo,
                     sol.CostoEstimado.ToString("C2", _culturaMxn),
                     sol.FechaMerma.ToString("dd MMM yyyy, hh:mm tt"),
-                    "Revisar"
+                    textoBoton
                 );
                 mostradas++;
             }
 
-            int total = _solicitudesPendientes.Count;
-            _lblConteoPendientesVal.Text = $"{total} {(total == 1 ? "Solicitud pendiente" : "Solicitudes pendientes")}";
-            _lblPieConteo.Text = $"Mostrando {mostradas} de {total} solicitudes";
+            _lblConteoPendientesVal.Text = $"{_totalPendientes} {(_totalPendientes == 1 ? "Solicitud pendiente" : "Solicitudes pendientes")}";
+            _lblPieConteo.Text = ViendoAutorizadas
+                ? $"Mostrando {mostradas} de {_solicitudesMostradas.Count} mermas autorizadas"
+                : $"Mostrando {mostradas} de {_solicitudesMostradas.Count} solicitudes";
         }
-        private bool SolicitarNipAdministrador(IWin32Window owner, string accionConfirmar)
+
+        private (bool Autorizado, int IdAdmin, string NombreAdmin) SolicitarNipAdministrador(IWin32Window owner, string accionConfirmar)
         {
-            bool autorizado = false;
+            (bool Autorizado, int IdAdmin, string NombreAdmin) resultado = (false, 0, string.Empty);
 
             using Form dlgNip = new Form
             {
@@ -440,7 +475,7 @@ namespace CapaPresentaciòn.Controles.Admin
                     return;
                 }
 
-                autorizado = true;
+                resultado = (true, resultadoNip.IdAdminAutoriza, resultadoNip.NombreAdmin);
                 dlgNip.Close();
             };
 
@@ -449,8 +484,9 @@ namespace CapaPresentaciòn.Controles.Admin
             dlgNip.Controls.AddRange(new Control[] { lblIcono, lblInstruccion, txtNip, btnCancelar, btnConfirmar });
             dlgNip.ShowDialog(owner);
 
-            return autorizado;
+            return resultado;
         }
+
         private void AbrirModalRevisionSolicitud(Merma sol)
         {
             using Form dlg = new Form
@@ -543,8 +579,7 @@ namespace CapaPresentaciòn.Controles.Admin
                     return;
                 }
 
-                // 1. EXIGIR NIP/VALIDACIÓN DE ADMINISTRADOR PARA RECHAZAR
-                if (!SolicitarNipAdministrador(dlg, $"Rechazar merma #MRM-{sol.IdMerma:000}"))
+                if (!SolicitarNipAdministrador(dlg, $"Rechazar merma #MRM-{sol.IdMerma:000}").Autorizado)
                     return;
 
                 var resultado = _mermaNegocio.ResolverSolicitud(sol.IdMerma, aprobar: false, txtNotaAdmin.Text.Trim());
@@ -573,8 +608,7 @@ namespace CapaPresentaciòn.Controles.Admin
             btnAutorizar.FlatAppearance.BorderSize = 0;
             btnAutorizar.Click += (s, e) =>
             {
-                // 2. EXIGIR NIP/VALIDACIÓN DE ADMINISTRADOR PARA AUTORIZAR
-                if (!SolicitarNipAdministrador(dlg, $"Autorizar merma #MRM-{sol.IdMerma:000}"))
+                if (!SolicitarNipAdministrador(dlg, $"Autorizar merma #MRM-{sol.IdMerma:000}").Autorizado)
                     return;
 
                 var resultado = _mermaNegocio.ResolverSolicitud(sol.IdMerma, aprobar: true, string.IsNullOrWhiteSpace(txtNotaAdmin.Text) ? null : txtNotaAdmin.Text.Trim());
@@ -593,6 +627,133 @@ namespace CapaPresentaciòn.Controles.Admin
             dlg.ShowDialog(this);
         }
 
+        private void AbrirModalReversionMerma(Merma sol)
+        {
+            using Form dlg = new Form
+            {
+                Text = $"Reversión de Merma Autorizada — #MRM-{sol.IdMerma:000}",
+                Size = new Size(540, 485),
+                StartPosition = FormStartPosition.CenterParent,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false,
+                MinimizeBox = false,
+                BackColor = Color.White
+            };
+
+            Label lblTit = new Label
+            {
+                Text = $"{sol.NombreInsumo} ({FormatoInventario.Cantidad(sol.Cantidad, sol.UnidadAbreviatura)})",
+                Font = new Font("Segoe UI", 14F, FontStyle.Bold),
+                ForeColor = TemaCafeteria.TextoOscuro,
+                Location = new Point(24, 18),
+                AutoSize = true
+            };
+
+            Label lblSub = new Label
+            {
+                Text = $"Folio ID: #MRM-{sol.IdMerma:000}  |  Lote PEPS: {sol.CodigoLote}",
+                Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                ForeColor = ColorTranslator.FromHtml("#B26A00"),
+                Location = new Point(24, 48),
+                AutoSize = true
+            };
+
+            Panel pnlDatos = new Panel
+            {
+                Location = new Point(24, 78),
+                Size = new Size(476, 175),
+                BackColor = ColorTranslator.FromHtml("#FAF8F5"),
+                BorderStyle = BorderStyle.FixedSingle
+            };
+
+            Label lblDetalle = new Label
+            {
+                Text = $"• Registrada por: {sol.NombreUsuarioRegistra}\n" +
+                       $"• Fecha y hora: {sol.FechaMerma:dd/MM/yyyy hh:mm tt}\n" +
+                       $"• Motivo original: {sol.Motivo}\n" +
+                       $"• Costo revertido al inventario: {sol.CostoEstimado.ToString("C2", _culturaMxn)}\n\n" +
+                       "Al confirmar, el stock regresará a su lote exacto y se registrará un movimiento REVERSION vinculado sin eliminar el historial.",
+                Font = new Font("Segoe UI", 9.2F),
+                ForeColor = TemaCafeteria.TextoOscuro,
+                Location = new Point(14, 12),
+                Size = new Size(446, 150)
+            };
+            pnlDatos.Controls.Add(lblDetalle);
+
+            Label lblNotaTit = new Label
+            {
+                Text = "Motivo de la reversión (obligatorio para auditoría, mín. 5 caracteres):",
+                Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
+                ForeColor = TemaCafeteria.TextoSecundario,
+                Location = new Point(24, 266),
+                AutoSize = true
+            };
+
+            TextBox txtMotivoReversion = new TextBox
+            {
+                Multiline = true,
+                Location = new Point(24, 288),
+                Size = new Size(476, 70),
+                Font = new Font("Segoe UI", 9.5F),
+                PlaceholderText = "Ej. Error de captura en cantidad; el insumo se recuperó íntegro..."
+            };
+
+            Button btnCancelar = new Button
+            {
+                Text = "Cerrar",
+                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+                ForeColor = TemaCafeteria.TextoOscuro,
+                BackColor = ColorTranslator.FromHtml("#EFECE8"),
+                FlatStyle = FlatStyle.Flat,
+                Location = new Point(24, 376),
+                Size = new Size(180, 42),
+                Cursor = Cursors.Hand
+            };
+            btnCancelar.FlatAppearance.BorderSize = 0;
+            btnCancelar.Click += (s, e) => dlg.Close();
+
+            Button btnRevertir = new Button
+            {
+                Text = "↺  Confirmar reversión",
+                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+                ForeColor = Color.White,
+                BackColor = ColorTranslator.FromHtml("#B26A00"),
+                FlatStyle = FlatStyle.Flat,
+                Location = new Point(220, 376),
+                Size = new Size(280, 42),
+                Cursor = Cursors.Hand
+            };
+            btnRevertir.FlatAppearance.BorderSize = 0;
+            btnRevertir.Click += (s, e) =>
+            {
+                string motivo = txtMotivoReversion.Text.Trim();
+                if (motivo.Length < 5)
+                {
+                    MessageBox.Show("Escribe el motivo de la reversión (mínimo 5 caracteres).", "Motivo obligatorio", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    txtMotivoReversion.Focus();
+                    return;
+                }
+
+                var nip = SolicitarNipAdministrador(dlg, $"Revertir merma #MRM-{sol.IdMerma:000}");
+                if (!nip.Autorizado)
+                    return;
+
+                var resultado = _mermaNegocio.RevertirMerma(sol.IdMerma, motivo, nip.IdAdmin, nip.NombreAdmin);
+                if (!resultado.Exito)
+                {
+                    MessageBox.Show(resultado.Mensaje, "No se pudo revertir", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
+
+                CargarSolicitudesDesdeMysql();
+                dlg.Close();
+                MessageBox.Show(resultado.Mensaje, "Reversión aplicada", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            };
+
+            dlg.Controls.AddRange(new Control[] { lblTit, lblSub, pnlDatos, lblNotaTit, txtMotivoReversion, btnCancelar, btnRevertir });
+            dlg.ShowDialog(this);
+        }
+
         private void AjustarLayoutResponsivo()
         {
             if (ClientSize.Width <= 0 || ClientSize.Height <= 0) return;
@@ -606,7 +767,14 @@ namespace CapaPresentaciòn.Controles.Admin
             _pnlToolbar.Bounds = new Rectangle(margenX, topToolbar, anchoUtil, 46);
 
             _btnFiltrar.Location = new Point(anchoUtil - _btnFiltrar.Width, 4);
-            _cmbFiltroMotivo.Location = new Point(_btnFiltrar.Left - _cmbFiltroMotivo.Width - 12, 6);
+            _cmbFiltroMotivo.Location = new Point(_btnFiltrar.Left - _cmbFiltroMotivo.Width - 10, 6);
+            _cmbFiltroEstado.Location = new Point(_cmbFiltroMotivo.Left - _cmbFiltroEstado.Width - 10, 6);
+
+            if (_pnlToolbar.Controls["pnlBuscar"] is Panel pnlBuscar)
+            {
+                pnlBuscar.Width = Math.Max(180, _cmbFiltroEstado.Left - 12);
+                _txtBuscar.Width = Math.Max(120, pnlBuscar.Width - 42);
+            }
 
             int yTabla = topToolbar + 54;
             int altoTablaCard = Math.Max(340, ClientSize.Height - yTabla - 22);
