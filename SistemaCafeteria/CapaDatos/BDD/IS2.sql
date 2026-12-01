@@ -82,8 +82,9 @@ CREATE TABLE `Lote` (
   `codigo_barras` varchar(100) UNIQUE NULL,
   `fecha_recepcion` datetime NOT NULL,
   `fecha_caducidad` date NULL,
-  `cantidad_inicial` decimal(12,3) NOT NULL,
-  `cantidad_disponible` decimal(12,3) NOT NULL,
+  -- RNF-01: 6 decimales para conversiones exactas g→kg / ml→L (ver Migracion_04_PrecisionCantidades.sql)
+  `cantidad_inicial` decimal(15,6) NOT NULL,
+  `cantidad_disponible` decimal(15,6) NOT NULL,
   `costo_unitario` decimal(12,2) NOT NULL
 );
 
@@ -154,7 +155,7 @@ CREATE TABLE `HistorialRecetaVenta` (
   `id_detalle_venta` int NOT NULL COMMENT 'Vincula el detalle de la venta con los insumos',
   `id_insumo` int NOT NULL,
   `id_lote` int NOT NULL COMMENT 'Lote exacto del que se descontó (PEPS)',
-  `cantidad_consumida` decimal(12,3) NOT NULL,
+  `cantidad_consumida` decimal(15,6) NOT NULL,
   `costo_unitario` decimal(12,2) NOT NULL
 );
 
@@ -179,8 +180,11 @@ CREATE TABLE `MovimientoInventario` (
   `id_detalle_venta` int NULL COMMENT 'Referencia directa a la venta',
   `id_merma` int NULL,
   `id_movimiento_origen` int NULL COMMENT 'Para reversiones o ajustes',
+  -- REVERSION + id_detalle_venta = reintegro por cancelación de venta (RF-07)
+  -- REVERSION + id_merma         = reversión de merma autorizada (RNF-07)
+  -- En ambos casos id_movimiento_origen apunta al movimiento original revertido.
   `tipo` ENUM ('ENTREGA', 'CONSUMO_VENTA', 'MERMA', 'REVERSION') NOT NULL,
-  `cantidad` decimal(12,3) NOT NULL,
+  `cantidad` decimal(15,6) NOT NULL,
   `fecha_movimiento` datetime NOT NULL,
   `observaciones` varchar(255)
 );

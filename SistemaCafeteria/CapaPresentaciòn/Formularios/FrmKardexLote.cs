@@ -182,7 +182,7 @@ namespace CapaPresentaciòn.Formularios
             decimal entradas = movimientos.Where(m => m.EsEntrada).Sum(m => m.Cantidad);
             decimal salidas = movimientos.Where(m => !m.EsEntrada).Sum(m => m.Cantidad);
             decimal saldoKardex = movimientos.Count > 0 ? movimientos[^1].Saldo : 0m;
-            bool cuadra = saldoKardex == Redondeo.Cantidad(lote.CantidadDisponible);
+            bool cuadra = saldoKardex == Redondeo.CantidadInterna(lote.CantidadDisponible);
 
             _lblPie = new Label
             {

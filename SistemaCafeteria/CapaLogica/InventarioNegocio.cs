@@ -150,7 +150,7 @@ namespace CapaLogica
                 foreach (var m in movimientos)
                 {
                     m.EsEntrada = m.Tipo is "ENTREGA" or "REVERSION";
-                    saldo = Redondeo.Cantidad(saldo + (m.EsEntrada ? m.Cantidad : -m.Cantidad));
+                    saldo = Redondeo.CantidadInterna(saldo + (m.EsEntrada ? m.Cantidad : -m.Cantidad));
                     m.Saldo = saldo;
 
                     (m.TipoDescripcion, m.Referencia) = m.Tipo switch
@@ -159,6 +159,10 @@ namespace CapaLogica
                             $"Recepción R-{m.IdRecepcion:000}{(string.IsNullOrWhiteSpace(m.Proveedor) ? "" : $" · {m.Proveedor}")}"),
                         "CONSUMO_VENTA" => ("Salida por venta",
                             $"Venta {m.FolioVenta ?? "—"}{(string.IsNullOrWhiteSpace(m.Producto) ? "" : $" · {m.Producto}")}"),
+                        // RNF-07: la misma clase de movimiento REVERSION sirve para dos orígenes; se distingue por su vínculo
+                        "REVERSION" when m.IdMerma.HasValue => ("Reversión de merma",
+                            $"Merma MRM-{m.IdMerma:000}{(string.IsNullOrWhiteSpace(m.MotivoMerma) ? "" : $" · {m.MotivoMerma}")}" +
+                            $"{(string.IsNullOrWhiteSpace(m.Observaciones) ? "" : $" · {m.Observaciones}")}"),
                         "REVERSION" => ("Reintegro por cancelación",
                             $"Cancelación de venta {m.FolioVenta ?? "—"}{(string.IsNullOrWhiteSpace(m.Producto) ? "" : $" · {m.Producto}")}"),
                         "MERMA" => ("Salida por merma",
@@ -292,8 +296,9 @@ namespace CapaLogica
             if (Redondeo.ExcedeDecimales(cantidadRecibida, Redondeo.DecimalesCantidad))
                 return (false, "La cantidad recibida admite como máximo 3 decimales.");
 
-            if (costoUnitario <= 0)
-                return (false, "El costo unitario debe ser mayor a cero.");
+            // RNF-03: rechazar precios negativos. Un costo de $0.00 (muestra o bonificación del proveedor) es válido.
+            if (costoUnitario < 0)
+                return (false, "El costo unitario no puede ser negativo.");
 
             if (Redondeo.ExcedeDecimales(costoUnitario, Redondeo.DecimalesImporte))
                 return (false, "El costo unitario admite como máximo 2 decimales (centavos).");

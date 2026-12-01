@@ -75,8 +75,9 @@ namespace CapaLogica
 
         /// <summary>
         /// Factor para convertir una cantidad de la unidad "desde" a la unidad "hacia"
-        /// (por ejemplo g → kg = 0.001). Si son de distinto tipo devuelve 1.
+        /// (por ejemplo g → kg = 0.001).
         /// </summary>
+        /// <exception cref="InvalidOperationException">Si las unidades son incompatibles (RNF-01).</exception>
         public static decimal FactorConversion(UnidadMedida desde, UnidadMedida hacia)
         {
             if (desde.IdUnidad == hacia.IdUnidad)
@@ -84,6 +85,11 @@ namespace CapaLogica
 
             return ConversionUnidades.Factor(desde.Abreviatura, desde.Tipo, hacia.Abreviatura, hacia.Tipo);
         }
+
+        /// <summary>True si existe una equivalencia definida entre ambas unidades (RNF-01).</summary>
+        public static bool SonCompatibles(UnidadMedida desde, UnidadMedida hacia)
+            => desde.IdUnidad == hacia.IdUnidad
+               || ConversionUnidades.TryFactor(desde.Abreviatura, desde.Tipo, hacia.Abreviatura, hacia.Tipo, out _);
 
         // =====================================================================
         // PRODUCTOS (solo Administrador)
@@ -205,8 +211,11 @@ namespace CapaLogica
                     if (!unidades.TryGetValue(ing.IdUnidad, out var unidadReceta))
                         return (false, $"Selecciona una unidad válida para \"{insumo.Nombre}\".", 0);
 
-                    if (unidades.TryGetValue(insumo.IdUnidad, out var unidadInsumo)
-                        && !string.Equals(unidadReceta.Tipo, unidadInsumo.Tipo, StringComparison.OrdinalIgnoreCase))
+                    // RNF-01: sin equivalencia definida (tipo distinto o unidad no convertible) se rechaza
+                    if (!unidades.TryGetValue(insumo.IdUnidad, out var unidadInsumo))
+                        return (false, $"El insumo \"{insumo.Nombre}\" no tiene una unidad de medida válida.", 0);
+
+                    if (!SonCompatibles(unidadReceta, unidadInsumo))
                     {
                         return (false,
                             $"La unidad \"{unidadReceta.Abreviatura}\" no es compatible con \"{insumo.Nombre}\", " +

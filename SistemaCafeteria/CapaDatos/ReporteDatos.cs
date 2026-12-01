@@ -62,8 +62,11 @@ namespace CapaDatos
         // =====================================================================
 
         /// <summary>
-        /// Consumo real tomado de los movimientos CONSUMO_VENTA del kardex, solo de ventas
-        /// confirmadas del periodo (las canceladas ya regresaron sus insumos con REVERSION).
+        /// Consumo real tomado de los movimientos CONSUMO_VENTA del kardex de las ventas del periodo,
+        /// excepto los que se reintegraron a su lote con un movimiento REVERSION vinculado (RF-07).
+        /// Así una venta confirmada cuenta completa, una cancelada con reintegro no cuenta y una
+        /// cancelada sin reintegro (insumos ya utilizados) sí cuenta como consumo. Los ingresos de
+        /// ventas canceladas siguen excluidos de los totales netos (RF-10).
         /// Se agrupa por insumo y lote para conservar el costo PEPS de cada lote.
         /// </summary>
         public List<ReporteConsumoFila> ObtenerConsumo(DateTime desde, DateTime hastaExclusivo)
@@ -79,8 +82,13 @@ namespace CapaDatos
                 INNER JOIN Insumo i        ON i.id_insumo = l.id_insumo
                 INNER JOIN UnidadMedida um ON um.id_unidad = i.id_unidad
                 WHERE m.tipo = 'CONSUMO_VENTA'
-                  AND v.estado = 'Confirmada'
                   AND v.fecha_venta >= @desde AND v.fecha_venta < @hasta
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM MovimientoInventario r
+                      WHERE r.id_movimiento_origen = m.id_movimiento
+                        AND r.tipo = 'REVERSION'
+                  )
                 GROUP BY i.id_insumo, i.nombre, um.abreviatura, l.id_lote, l.codigo_lote, l.costo_unitario, l.fecha_recepcion
                 ORDER BY i.nombre ASC, l.fecha_recepcion ASC, l.id_lote ASC;";
 
@@ -189,7 +197,13 @@ namespace CapaDatos
                            WHERE mi.id_merma = m.id_merma AND mi.tipo = 'MERMA'
                        )) AS codigo_lote,
                        ur.nombre AS registra,
-                       ua.nombre AS autoriza
+                       ua.nombre AS autoriza,
+                       -- RNF-07: la merma conserva su estado original; si tiene movimientos REVERSION
+                       -- vinculados se reporta como Revertida (ya no es pérdida de inventario)
+                       EXISTS (SELECT 1
+                               FROM MovimientoInventario mr
+                               WHERE mr.id_merma = m.id_merma
+                                 AND mr.tipo = 'REVERSION') AS revertida
                 FROM Merma m
                 INNER JOIN Insumo i        ON i.id_insumo = m.id_insumo
                 INNER JOIN UnidadMedida um ON um.id_unidad = i.id_unidad
@@ -206,8 +220,13 @@ namespace CapaDatos
 
             int ordLote = r.GetOrdinal("codigo_lote");
             int ordAutoriza = r.GetOrdinal("autoriza");
+            int ordRevertida = r.GetOrdinal("revertida");
             while (r.Read())
             {
+                string estado = r.GetString("estado");
+                if (estado == "Autorizada" && Convert.ToInt64(r.GetValue(ordRevertida)) == 1)
+                    estado = "Revertida";
+
                 lista.Add(new ReporteMermaFila
                 {
                     IdMerma = r.GetInt32("id_merma"),
@@ -215,7 +234,7 @@ namespace CapaDatos
                     Cantidad = r.GetDecimal("cantidad"),
                     Motivo = r.GetString("motivo"),
                     CostoEstimado = r.GetDecimal("costo_estimado"),
-                    Estado = r.GetString("estado"),
+                    Estado = estado,
                     Insumo = r.GetString("insumo"),
                     Unidad = r.GetString("unidad"),
                     CodigoLote = r.IsDBNull(ordLote) ? "PEPS (al autorizar)" : r.GetString(ordLote),

@@ -156,9 +156,13 @@ namespace CapaDatos
 
             while (reader.Read())
             {
-                decimal factor = ConversionUnidades.Factor(
-                    reader.GetString("abrev_receta"), reader.GetString("tipo_receta"),
-                    reader.GetString("abrev_insumo"), reader.GetString("tipo_insumo"));
+                // RNF-01: una línea con unidades incompatibles no se asume 1:1. Aquí solo se omite de la guía
+                // de disponibilidad; la venta la rechaza con mensaje claro al confirmar (VentaDatos).
+                if (!ConversionUnidades.TryFactor(
+                        reader.GetString("abrev_receta"), reader.GetString("tipo_receta"),
+                        reader.GetString("abrev_insumo"), reader.GetString("tipo_insumo"),
+                        out decimal factor))
+                    continue;
 
                 lista.Add(new ConsumoRecetaInsumo
                 {

@@ -464,28 +464,24 @@ namespace CapaPresentaciòn.Controles.Admin
                 AutoSize = true
             };
 
-            // Los insumos SIEMPRE se regresan a sus lotes (movimiento REVERSION en el kardex)
+            // RF-07: los insumos solo se reintegran si el Administrador indica que son recuperables y no se
+            // utilizaron. Por eso la casilla inicia desmarcada: sin marcarla, la venta se cancela sin tocar el inventario.
             _chkRestaurarInsumos = new CheckBox
             {
-                Text = "Restaurar ingredientes recuperables al inventario",
+                Text = "Reintegrar ingredientes (recuperables y no utilizados)",
                 Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
                 ForeColor = TemaCafeteria.TextoOscuro,
                 Location = new Point(24, 368),
                 AutoSize = true,
-                Checked = true,
+                Checked = false,
                 Enabled = true,
                 Cursor = Cursors.Hand
             };
-            _chkRestaurarInsumos.CheckedChanged += (s, e) =>
-            {
-                _lblNotaRestaurar.Text = _chkRestaurarInsumos.Checked
-                    ? "Los insumos recuperables regresarán a sus lotes exactos de origen (movimiento REVERSION en el kardex)."
-                    : "Los insumos NO se regresarán al inventario (merma por preparación ya realizada).";
-            };
+            _chkRestaurarInsumos.CheckedChanged += (s, e) => ActualizarNotaRestaurar();
 
             _lblNotaRestaurar = new Label
             {
-                Text = "Los insumos descontados en la venta regresan automáticamente a sus lotes originales (movimiento REVERSION en el kardex).",
+                Text = NotaSinReintegro,
                 Font = new Font("Segoe UI", 8.5F, FontStyle.Regular),
                 ForeColor = TemaCafeteria.TextoSecundario,
                 Location = new Point(44, 392),
@@ -627,7 +623,8 @@ namespace CapaPresentaciòn.Controles.Admin
                 _btnConfirmarCancelacion.Enabled = false;
                 _btnConfirmarCancelacion.BackColor = ColorTranslator.FromHtml("#BDBDBD");
                 _chkRestaurarInsumos.Enabled = false;
-                _chkRestaurarInsumos.Checked = true;
+                _chkRestaurarInsumos.Checked = false;
+                ActualizarNotaRestaurar();
                 ReubicarBadge();
                 return;
             }
@@ -662,11 +659,36 @@ namespace CapaPresentaciòn.Controles.Admin
             _btnConfirmarCancelacion.BackColor = esConfirmada
                 ? ColorTranslator.FromHtml("#9E1B1B")
                 : ColorTranslator.FromHtml("#BDBDBD");
+            // Confirmada: la decisión inicia en "sin reintegro" (RF-07).
+            // Cancelada: solo lectura, refleja lo que realmente ocurrió (hay o no REVERSION vinculada).
             _chkRestaurarInsumos.Enabled = esConfirmada;
-            if (esConfirmada)
-                _chkRestaurarInsumos.Checked = true;
+            _chkRestaurarInsumos.Checked = !esConfirmada && venta.InsumosReintegrados;
+            ActualizarNotaRestaurar();
 
             ReubicarBadge();
+        }
+
+        private const string NotaSinReintegro =
+            "Sin marcar, los insumos NO regresan al inventario (se consideran utilizados).";
+
+        private const string NotaConReintegro =
+            "Los insumos regresarán a los lotes exactos de origen (movimiento REVERSION en el kardex).";
+
+        private void ActualizarNotaRestaurar()
+        {
+            if (_lblNotaRestaurar == null)
+                return;
+
+            var venta = _ventaSeleccionada;
+            if (venta != null && venta.Estado == "Cancelada")
+            {
+                _lblNotaRestaurar.Text = venta.InsumosReintegrados
+                    ? "Cancelada con reintegro: los insumos regresaron a sus lotes de origen (REVERSION)."
+                    : "Cancelada sin reintegro: los insumos no regresaron al inventario.";
+                return;
+            }
+
+            _lblNotaRestaurar.Text = _chkRestaurarInsumos.Checked ? NotaConReintegro : NotaSinReintegro;
         }
         private void ReubicarBadge()
         {
@@ -702,8 +724,9 @@ namespace CapaPresentaciòn.Controles.Admin
             var confirmar = MessageBox.Show(
                 $"¿Cancelar la venta {venta.Folio} por {venta.Total.ToString("C2", _culturaMxn)}?\n\n" +
                 (restaurar
-                    ? "Los insumos recuperables regresarán a sus lotes originales y la venta ya no contará en los reportes."
-                    : "La venta se marcará como Cancelada sin reintegrar insumos al inventario."),
+                    ? "Indicaste que los insumos son recuperables y no se utilizaron: regresarán a sus lotes de origen.\n"
+                    : "Los insumos NO se reintegrarán al inventario (se consideran utilizados).\n") +
+                "La venta quedará en el historial como Cancelada y se excluirá de las ventas netas.",
                 "Confirmar cancelación",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Question);

@@ -81,7 +81,7 @@ namespace CapaEntidades
     {
         public int IdMovimiento { get; set; }
         public DateTime FechaMovimiento { get; set; }
-        public string Tipo { get; set; } = string.Empty; // ENTREGA | CONSUMO_VENTA | MERMA | REVERSION
+        public string Tipo { get; set; } = string.Empty; // ENTREGA | CONSUMO_VENTA | MERMA | REVERSION (de venta si trae folio, de merma si trae IdMerma)
         public decimal Cantidad { get; set; }             // Siempre positiva, como se guarda en MySQL
         public string Usuario { get; set; } = string.Empty;
         public string? Observaciones { get; set; }

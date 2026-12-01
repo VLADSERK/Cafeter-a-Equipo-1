@@ -217,8 +217,13 @@ namespace CapaDatos
         }
 
         /// <summary>
-        /// Revierte una merma autorizada regresando el stock a sus lotes exactos de origen
-        /// y registrando un movimiento REVERSION ligado al registro original sin eliminar nada (RNF-07).
+        /// Corrige una merma autorizada mediante reversión (RNF-07, RNF-02, RI-05):
+        /// - Regresa a cada lote exactamente lo que su movimiento MERMA descontó (incluye las repartidas por PEPS).
+        /// - Inserta por lote un movimiento REVERSION con id_merma e id_movimiento_origen = movimiento MERMA original;
+        ///   el responsable, la fecha y el motivo de la reversión quedan en ese movimiento.
+        /// - NO modifica ni borra el registro de Merma: conserva su estado Autorizada, quién la registró,
+        ///   quién la autorizó, lote, motivo, cantidad y costo originales.
+        /// - Todo en una transacción con bloqueo de la fila de la merma (FOR UPDATE), así no puede revertirse dos veces.
         /// </summary>
         public (bool Exito, string Mensaje) RevertirMerma(int idMerma, int idAdmin, string motivoReversion)
         {
@@ -233,11 +238,10 @@ namespace CapaDatos
                     return (false, "Solo un Administrador activo puede revertir mermas.");
                 }
 
-                // 1. Bloquear la merma y verificar que esté Autorizada
-                string estadoActual;
-                string? descripcionActual;
+                // 1. Bloquear la merma (serializa reversiones concurrentes) y verificar que esté Autorizada
+                string? estadoActual;
                 const string sqlMerma = @"
-                    SELECT estado, descripcion
+                    SELECT estado
                     FROM Merma
                     WHERE id_merma = @id_merma
                     FOR UPDATE;";
@@ -245,17 +249,13 @@ namespace CapaDatos
                 using (var cmdMerma = new MySqlCommand(sqlMerma, conn, tx))
                 {
                     cmdMerma.Parameters.AddWithValue("@id_merma", idMerma);
-                    using var reader = cmdMerma.ExecuteReader();
-                    if (!reader.Read())
-                    {
-                        reader.Close();
-                        tx.Rollback();
-                        return (false, "La merma indicada no existe.");
-                    }
+                    estadoActual = cmdMerma.ExecuteScalar() as string;
+                }
 
-                    estadoActual = reader.GetString("estado");
-                    int ordDesc = reader.GetOrdinal("descripcion");
-                    descripcionActual = reader.IsDBNull(ordDesc) ? null : reader.GetString(ordDesc);
+                if (estadoActual == null)
+                {
+                    tx.Rollback();
+                    return (false, "La merma indicada no existe.");
                 }
 
                 if (estadoActual != "Autorizada")
@@ -348,29 +348,8 @@ namespace CapaDatos
                     }
                 }
 
-                // 5. Conservar el registro de Merma con trazabilidad en descripción y sin impacto de pérdida
-                string notaReversion = $"Revertida: {motivoReversion.Trim()}";
-                string nuevaDescripcion = string.IsNullOrWhiteSpace(descripcionActual)
-                    ? notaReversion
-                    : $"{descripcionActual} | {notaReversion}";
-                if (nuevaDescripcion.Length > 255)
-                    nuevaDescripcion = nuevaDescripcion.Substring(0, 255);
-
-                const string sqlActualizarMerma = @"
-                    UPDATE Merma
-                    SET estado = 'Rechazada',
-                        id_usuario_autoriza = @id_admin,
-                        descripcion = @descripcion
-                    WHERE id_merma = @id_merma;";
-
-                using (var cmdUpd = new MySqlCommand(sqlActualizarMerma, conn, tx))
-                {
-                    cmdUpd.Parameters.AddWithValue("@id_admin", idAdmin);
-                    cmdUpd.Parameters.AddWithValue("@descripcion", nuevaDescripcion);
-                    cmdUpd.Parameters.AddWithValue("@id_merma", idMerma);
-                    cmdUpd.ExecuteNonQuery();
-                }
-
+                // 5. El registro de Merma NO se toca: la reversión queda identificada por sus movimientos
+                //    REVERSION vinculados (id_merma + id_movimiento_origen), no por un cambio de estado.
                 tx.Commit();
                 return (true, $"Merma #MRM-{idMerma:000} revertida. El stock regresó a su lote y se registró la reversión en el kardex.");
             }

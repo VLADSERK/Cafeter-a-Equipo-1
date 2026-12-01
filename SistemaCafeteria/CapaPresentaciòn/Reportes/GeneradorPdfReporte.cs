@@ -9,8 +9,9 @@ using CapaEntidades;
 namespace CapaPresentaciòn.Reportes
 {
     /// <summary>
-    /// Exporta el reporte financiero a PDF (RIU-06, RNF-12) generando el archivo PDF
-    /// directamente en código sin depender de la cola de impresión ni del servidor RPC de Windows.
+    /// Exporta el reporte financiero a PDF (RIU-06, RNF-12) generando el archivo PDF 1.4
+    /// directamente en código y escribiéndolo en disco: no usa impresoras, la cola de impresión,
+    /// el servidor RPC de Windows, internet ni librerías externas (funciona sin conexión).
     /// </summary>
     public static class GeneradorPdfReporte
     {
@@ -21,7 +22,15 @@ namespace CapaPresentaciòn.Reportes
         private const float MargenSup = 36f;
         private const float MargenInf = 36f;
 
-        public static bool ImpresoraDisponible() => true;
+        /// <summary>Windows-1252 (WinAnsiEncoding de las fuentes Helvetica del PDF).</summary>
+        private static readonly Encoding Win1252;
+
+        static GeneradorPdfReporte()
+        {
+            // Registro explícito (idempotente): el generador no depende de que otra parte de la app lo haya hecho.
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            Win1252 = Encoding.GetEncoding(1252);
+        }
 
         /// <summary>
         /// Genera el PDF. secciones vacío o null = reporte completo (resumen + 5.1 a 5.4).
@@ -330,7 +339,7 @@ namespace CapaPresentaciòn.Reportes
             "Cancelada" or "Rechazada" or "Rojo" => (0.70f, 0.13f, 0.13f),
             "Pendiente" or "Amarillo" or "Autorizado" => (0.65f, 0.40f, 0.00f),
             "Actualizado" => (0.12f, 0.39f, 0.85f),
-            "Blanco" => (0.45f, 0.45f, 0.45f),
+            "Blanco" or "Revertida" => (0.45f, 0.45f, 0.45f),
             _ => (0.12f, 0.35f, 0.21f)
         };
 
@@ -358,7 +367,7 @@ namespace CapaPresentaciòn.Reportes
             for (int p = 0; p < totalPaginas; p++)
             {
                 string streamContenido = ConstruirStreamPagina(reporte, paginas[p], p + 1, totalPaginas, inv);
-                byte[] streamBytes = Encoding.GetEncoding(1252).GetBytes(streamContenido);
+                byte[] streamBytes = Win1252.GetBytes(streamContenido);
 
                 var sbContent = new StringBuilder();
                 sbContent.AppendLine(string.Format(inv, "<< /Length {0} >>", streamBytes.Length));

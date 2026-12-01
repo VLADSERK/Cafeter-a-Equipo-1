@@ -63,7 +63,7 @@ namespace CapaDatos
             {
                 string donde = idLote.HasValue ? "en el lote" : "del insumo";
                 throw new InvalidOperationException(
-                    $"Stock insuficiente {donde}. Disponible actual: {totalDisponible:0.###}, requerido: {cantidad:0.###}.");
+                    $"Stock insuficiente {donde}. Disponible actual: {totalDisponible:0.######}, requerido: {cantidad:0.###}.");
             }
 
             const string sqlDescontar = @"

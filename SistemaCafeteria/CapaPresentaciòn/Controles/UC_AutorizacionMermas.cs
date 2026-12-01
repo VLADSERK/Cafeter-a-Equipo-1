@@ -511,7 +511,7 @@ namespace CapaPresentaciòn.Controles.Admin
 
             Label lblSub = new Label
             {
-                Text = $"Folio ID: #MRM-{sol.IdMerma:000}  |  Lote PEPS: {sol.CodigoLote}",
+                Text = $"Folio ID: #MRM-{sol.IdMerma:000}  |  Lote: {(string.IsNullOrWhiteSpace(sol.CodigoLote) ? "por PEPS (al autorizar/descontar)" : sol.CodigoLote)}",
                 Font = new Font("Segoe UI", 9F, FontStyle.Bold),
                 ForeColor = TemaCafeteria.CafePrimario,
                 Location = new Point(24, 48),
@@ -651,7 +651,7 @@ namespace CapaPresentaciòn.Controles.Admin
 
             Label lblSub = new Label
             {
-                Text = $"Folio ID: #MRM-{sol.IdMerma:000}  |  Lote PEPS: {sol.CodigoLote}",
+                Text = $"Folio ID: #MRM-{sol.IdMerma:000}  |  Lote: {(string.IsNullOrWhiteSpace(sol.CodigoLote) ? "por PEPS (al autorizar/descontar)" : sol.CodigoLote)}",
                 Font = new Font("Segoe UI", 9F, FontStyle.Bold),
                 ForeColor = ColorTranslator.FromHtml("#B26A00"),
                 Location = new Point(24, 48),
@@ -672,7 +672,8 @@ namespace CapaPresentaciòn.Controles.Admin
                        $"• Fecha y hora: {sol.FechaMerma:dd/MM/yyyy hh:mm tt}\n" +
                        $"• Motivo original: {sol.Motivo}\n" +
                        $"• Costo revertido al inventario: {sol.CostoEstimado.ToString("C2", _culturaMxn)}\n\n" +
-                       "Al confirmar, el stock regresará a su lote exacto y se registrará un movimiento REVERSION vinculado sin eliminar el historial.",
+                       "Al confirmar, el stock regresará a los lotes exactos de los que se descontó y se registrará un movimiento " +
+                       "\"Reversión de merma\" vinculado al registro original. La merma conserva su estado, autorizador y datos originales.",
                 Font = new Font("Segoe UI", 9.2F),
                 ForeColor = TemaCafeteria.TextoOscuro,
                 Location = new Point(14, 12),

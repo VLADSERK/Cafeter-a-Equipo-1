@@ -120,7 +120,7 @@ namespace CapaDatos
             decimal disponible = Convert.ToDecimal(reader["cantidad_disponible"]);
             if (merma.Cantidad > disponible)
                 throw new InvalidOperationException(
-                    $"Stock insuficiente {(merma.IdLote.HasValue ? "en el lote" : "del insumo")}. Disponible actual: {disponible:0.###}.");
+                    $"Stock insuficiente {(merma.IdLote.HasValue ? "en el lote" : "del insumo")}. Disponible actual: {disponible:0.######}.");
         }
 
         public int ContarMermasHoyPorUsuario(int idUsuario)

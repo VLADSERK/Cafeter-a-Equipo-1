@@ -19,6 +19,12 @@ namespace CapaEntidades
         // Propiedades auxiliares
         public string NombreCajero { get; set; } = string.Empty;
         public List<DetalleVenta> Detalles { get; set; } = new();
+
+        /// <summary>
+        /// Solo en ObtenerVentaConDetalle: true si la venta tiene movimientos REVERSION vinculados
+        /// (se cancelaron con reintegro de insumos a sus lotes de origen, RF-07).
+        /// </summary>
+        public bool InsumosReintegrados { get; set; }
     }
 
     public class DetalleVenta

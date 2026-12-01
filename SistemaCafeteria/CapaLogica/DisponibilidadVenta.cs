@@ -14,7 +14,7 @@ namespace CapaLogica
     ///     consumen los demás productos de la comanda (un latte y un capuchino comparten la leche).
     ///
     /// Aplica el mismo cálculo que el descuento real (RF-06): consumo = cantidad de receta × factor
-    /// de unidad × unidades, redondeado a 3 decimales por producto e insumo, contra la suma de los
+    /// de unidad × unidades, con 6 decimales internos por producto e insumo (RNF-01), contra la suma de los
     /// lotes con existencia. Es una guía para la pantalla; la venta vuelve a validar existencias
     /// dentro de su transacción con bloqueo de filas (RNF-02 / RNF-05).
     /// </summary>
@@ -62,7 +62,7 @@ namespace CapaLogica
                 foreach (var (idInsumo, consumo) in recetaOtro)
                 {
                     consumoOtros.TryGetValue(idInsumo, out decimal acumulado);
-                    consumoOtros[idInsumo] = acumulado + Redondeo.Cantidad(consumo * cantidad);
+                    consumoOtros[idInsumo] = acumulado + Redondeo.CantidadInterna(consumo * cantidad);
                 }
             }
 
@@ -87,7 +87,7 @@ namespace CapaLogica
         {
             foreach (var (idInsumo, consumo) in receta)
             {
-                decimal requerido = Redondeo.Cantidad(consumo * unidades);
+                decimal requerido = Redondeo.CantidadInterna(consumo * unidades);
                 if (requerido <= 0)
                     continue;
 

@@ -252,11 +252,12 @@ namespace CapaPresentaciòn.Controles.Admin
                 bool listo = GeneradorPdfReporte.Exportar(_reporte, sfd.FileName, secciones);
                 Cursor = Cursors.Default;
 
+                // El PDF se escribe de forma síncrona en disco (sin cola de impresión): si no quedó, es un error real
                 if (!listo)
                 {
                     MessageBox.Show(
-                        $"Windows todavía está escribiendo el archivo:\n{sfd.FileName}\n\nRevisa la carpeta en unos segundos.",
-                        "Exportación en proceso", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        $"No se pudo escribir el archivo PDF:\n{sfd.FileName}\n\nVerifica que la carpeta exista y que tengas permiso de escritura.",
+                        "Error al exportar PDF", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return;
                 }
 
@@ -588,7 +589,7 @@ namespace CapaPresentaciòn.Controles.Admin
                         "Cancelada" or "Rechazada" or "Rojo" => ColorTranslator.FromHtml("#C62828"),
                         "Pendiente" or "Amarillo" or "Autorizado" => ColorTranslator.FromHtml("#B26A00"),
                         "Actualizado" => ColorTranslator.FromHtml("#1E64D8"),
-                        "Blanco" => TemaCafeteria.TextoSecundario,
+                        "Blanco" or "Revertida" => TemaCafeteria.TextoSecundario,
                         _ => ColorTranslator.FromHtml("#1F4E35")
                     };
                 }

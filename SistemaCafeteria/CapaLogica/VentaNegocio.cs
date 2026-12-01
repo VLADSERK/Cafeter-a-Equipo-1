@@ -138,10 +138,13 @@ namespace CapaLogica
         // =====================================================================
 
         /// <summary>
-        /// Cancela una venta confirmada y regresa sus insumos al inventario.
-        /// RF-07: solo el Administrador (desde el historial) y además con su NIP como confirmación (RNF-13).
+        /// Cancela una venta confirmada (queda en el historial con estado Cancelada).
+        /// RF-07: solo el Administrador (desde el historial), con motivo y su NIP como confirmación (RNF-13).
+        /// Los insumos se reintegran a sus lotes de origen únicamente si el Administrador indica que son
+        /// recuperables y no se utilizaron (<paramref name="restaurarInventario"/>); el parámetro es
+        /// obligatorio para que ningún llamador reintegre por omisión.
         /// </summary>
-        public (bool Exito, string Mensaje) CancelarVenta(int idVenta, string motivo, string nipAdministrador, bool restaurarInventario = true)
+        public (bool Exito, string Mensaje) CancelarVenta(int idVenta, string motivo, string nipAdministrador, bool restaurarInventario)
         {
             var permiso = Permisos.Verificar(Operacion.CancelarVenta);
             if (!permiso.Exito)

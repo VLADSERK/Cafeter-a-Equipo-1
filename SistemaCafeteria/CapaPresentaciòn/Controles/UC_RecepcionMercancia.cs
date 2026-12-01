@@ -362,7 +362,7 @@ namespace CapaPresentaciòn.Controles
             };
             pnlCostoEst.Controls.AddRange(new Control[] { _lblCostoEstimadoValor, lblMxn2 });
 
-            // Fila 4: Fecha de recepción * | Fecha de caducidad *
+            // Fila 4: Fecha de recepción * | Fecha de caducidad (opcional: RF-01 "cuando corresponda")
             Label lblFechaRec = CrearEtiquetaCampo("Fecha de recepción *", 26, 326);
             _dtpRecepcion = new DateTimePicker
             {
@@ -878,8 +878,8 @@ namespace CapaPresentaciòn.Controles
             }
             else if (!EntradaNumerica.TryLeerImporte(_txtCostoUnitario.Text, out costo, out string errorCosto))
                 Error(_pnlCostoUnit, errorCosto.Replace("El importe", "El costo unitario"));
-            else if (costo <= 0)
-                Error(_pnlCostoUnit, "El costo unitario debe ser mayor a cero.");
+            else if (costo < 0)   // RNF-03: se rechazan precios negativos; $0.00 (muestra/bonificación) es válido
+                Error(_pnlCostoUnit, "El costo unitario no puede ser negativo.");
 
             caducidad = _chkSinCaducidad.Checked ? null : _dtpCaducidad.Value.Date;
             if (caducidad.HasValue && caducidad.Value <= _dtpRecepcion.Value.Date)

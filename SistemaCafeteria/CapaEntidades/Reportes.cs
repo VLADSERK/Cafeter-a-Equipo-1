@@ -17,7 +17,7 @@ namespace CapaEntidades
         public string Estado { get; set; } = string.Empty;      // Confirmada | Cancelada
     }
 
-    /// <summary>5.2 Reporte de consumo: insumo consumido por ventas confirmadas, desglosado por lote.</summary>
+    /// <summary>5.2 Reporte de consumo: insumo consumido por ventas y no reintegrado, desglosado por lote.</summary>
     public class ReporteConsumoFila
     {
         public int IdInsumo { get; set; }
@@ -57,7 +57,7 @@ namespace CapaEntidades
         public decimal Cantidad { get; set; }
         public string Motivo { get; set; } = string.Empty;
         public decimal CostoEstimado { get; set; }
-        public string Estado { get; set; } = string.Empty;      // Pendiente | Autorizada | Rechazada
+        public string Estado { get; set; } = string.Empty;      // Pendiente | Autorizada | Rechazada | Revertida (autorizada con reversión vinculada, RNF-07)
         public string RegistradoPor { get; set; } = string.Empty;
         public string? AutorizadoPor { get; set; }
     }
@@ -96,6 +96,7 @@ namespace CapaEntidades
         public int MermasAutorizadas { get; set; }
         public int MermasPendientes { get; set; }
         public int MermasRechazadas { get; set; }
+        public int MermasRevertidas { get; set; }   // Autorizadas corregidas con reversión vinculada (RNF-07)
 
         /// <summary>Ventas netas − consumo real − mermas autorizadas.</summary>
         public decimal UtilidadBruta { get; set; }

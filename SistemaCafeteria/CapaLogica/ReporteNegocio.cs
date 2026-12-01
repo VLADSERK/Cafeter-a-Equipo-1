@@ -119,13 +119,15 @@ namespace CapaLogica
             reporte.InsumosConExistencia = reporte.Existencias.Count(e => e.Existencia > 0);
             reporte.InsumosPorReabastecer = reporte.Existencias.Count(e => e.Estado != "Verde");
 
-            // 5.4 Mermas (solo las autorizadas son pérdida real de inventario)
+            // 5.4 Mermas (solo las autorizadas y no revertidas son pérdida real de inventario;
+            //     una merma revertida llega con Estado = "Revertida", RNF-07)
             reporte.Mermas = _datos.ObtenerMermas(desde, hastaExclusivo);
             var autorizadas = reporte.Mermas.Where(m => m.Estado == "Autorizada").ToList();
             reporte.MermasAutorizadasImporte = Redondeo.Importe(autorizadas.Sum(m => m.CostoEstimado));
             reporte.MermasAutorizadas = autorizadas.Count;
             reporte.MermasPendientes = reporte.Mermas.Count(m => m.Estado == "Pendiente");
             reporte.MermasRechazadas = reporte.Mermas.Count(m => m.Estado == "Rechazada");
+            reporte.MermasRevertidas = reporte.Mermas.Count(m => m.Estado == "Revertida");
 
             reporte.UtilidadBruta = Redondeo.Importe(reporte.VentasNetas - reporte.ConsumoTotal - reporte.MermasAutorizadasImporte);
             return reporte;
@@ -144,7 +146,7 @@ namespace CapaLogica
             foreach (var ins in insumos)
             {
                 var lotes = lotesPorInsumo.TryGetValue(ins.IdInsumo, out var l) ? l : new List<Lote>();
-                decimal existencia = Redondeo.Cantidad(lotes.Sum(x => x.CantidadDisponible));
+                decimal existencia = Redondeo.CantidadInterna(lotes.Sum(x => x.CantidadDisponible));
                 movimientos.TryGetValue(ins.IdInsumo, out var mov);
 
                 var semaforo = SemaforoExistencias.Evaluar(existencia, ins.StockMaximo, config);

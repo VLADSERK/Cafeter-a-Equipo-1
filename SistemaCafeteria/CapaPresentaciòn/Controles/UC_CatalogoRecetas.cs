@@ -794,6 +794,9 @@ namespace CapaPresentaciòn.Controles.Admin
                 && _unidades.TryGetValue(linea.IdUnidad, out var unidadReceta)
                 && _unidades.TryGetValue(insumo.IdUnidad, out var unidadInsumo))
             {
+                // Una línea antigua con unidades incompatibles no tiene costo calculable (RNF-01)
+                if (!CatalogoNegocio.SonCompatibles(unidadReceta, unidadInsumo))
+                    return null;
                 factor = CatalogoNegocio.FactorConversion(unidadReceta, unidadInsumo);
             }
 
@@ -825,7 +828,7 @@ namespace CapaPresentaciòn.Controles.Admin
 
             // RNF-01: rechazar conversiones entre unidades incompatibles (ej. pz con ml)
             if (_unidades.TryGetValue(insumo.IdUnidad, out var unidadInsumo)
-                && !string.Equals(unidadSeleccionada.Tipo, unidadInsumo.Tipo, StringComparison.OrdinalIgnoreCase))
+                && !CatalogoNegocio.SonCompatibles(unidadSeleccionada, unidadInsumo))
             {
                 MessageBox.Show(
                     $"La unidad \"{unidadSeleccionada.Abreviatura}\" ({unidadSeleccionada.Tipo}) no es compatible con \"{insumo.Nombre}\", " +
@@ -839,12 +842,37 @@ namespace CapaPresentaciòn.Controles.Admin
             var existente = _recetaEdicion.FirstOrDefault(r => r.IdInsumo == insumo.IdInsumo);
             if (existente != null)
             {
-                decimal factor = 1m;
-                if (_unidades.TryGetValue(existente.IdUnidad, out var uExistente))
+                // Al sumar a una línea existente en otra unidad (ej. 0.015 kg + 0.4 g) se expresa el total
+                // en la unidad más pequeña de las dos (g o ml): ahí ambas cantidades de 3 decimales son exactas
+                // y no se pierde nada al redondear (RNF-01).
+                if (_unidades.TryGetValue(existente.IdUnidad, out var uExistente)
+                    && uExistente.IdUnidad != unidadSeleccionada.IdUnidad)
                 {
-                    factor = CatalogoNegocio.FactorConversion(unidadSeleccionada, uExistente);
+                    if (!CatalogoNegocio.SonCompatibles(uExistente, unidadSeleccionada))
+                    {
+                        MessageBox.Show(
+                            $"La línea existente de \"{insumo.Nombre}\" está en \"{uExistente.Abreviatura}\", que no es compatible con \"{unidadSeleccionada.Abreviatura}\". " +
+                            "Quita la línea y vuelve a agregarla con una unidad válida.",
+                            "Unidad incompatible", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+
+                    var destino = (Ent.ConversionUnidades.FactorBase(unidadSeleccionada.Abreviatura) ?? 1m)
+                                  < (Ent.ConversionUnidades.FactorBase(uExistente.Abreviatura) ?? 1m)
+                        ? unidadSeleccionada
+                        : uExistente;
+
+                    decimal total = existente.Cantidad * CatalogoNegocio.FactorConversion(uExistente, destino)
+                                  + cantidad * CatalogoNegocio.FactorConversion(unidadSeleccionada, destino);
+
+                    existente.IdUnidad = destino.IdUnidad;
+                    existente.UnidadAbreviatura = destino.Abreviatura;
+                    existente.Cantidad = total;
                 }
-                existente.Cantidad = Ent.Redondeo.Cantidad(existente.Cantidad + cantidad * factor);
+                else
+                {
+                    existente.Cantidad += cantidad;
+                }
             }
             else
             {

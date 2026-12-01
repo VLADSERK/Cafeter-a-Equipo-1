@@ -91,9 +91,12 @@ namespace CapaDatos
                     var ingredientes = ObtenerIngredientes(conn, tx, producto.IdVersionReceta);
                     foreach (var ing in ingredientes)
                     {
-                        decimal requerido = Redondeo.Cantidad(ing.Cantidad * ing.Factor * detalle.Cantidad);
+                        // RNF-01: 6 decimales para que 12.5 g → 0.0125 kg o 0.4 g → 0.0004 kg no se redondeen
+                        // (antes 0.4 g quedaba en 0.000 kg y se omitía sin descontar).
+                        decimal requerido = Redondeo.CantidadInterna(ing.Cantidad * ing.Factor * detalle.Cantidad);
                         if (requerido <= 0)
-                            continue;
+                            throw new InvalidOperationException(
+                                $"La receta de \"{producto.Nombre}\" tiene una cantidad no válida de \"{ing.NombreInsumo}\".");
 
                         ConsumirInsumoPeps(conn, tx, ing.IdInsumo, ing.NombreInsumo, ing.UnidadInsumo,
                             requerido, idDetalle, venta.IdUsuario, fecha, producto.Nombre);
@@ -236,6 +239,21 @@ namespace CapaDatos
                 }
             }
 
+            // RF-07: si la venta se canceló con reintegro, existen movimientos REVERSION de sus detalles
+            const string sqlReintegro = @"
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM MovimientoInventario m
+                    INNER JOIN DetalleVenta d ON d.id_detalle_venta = m.id_detalle_venta
+                    WHERE d.id_venta = @id_venta
+                      AND m.tipo = 'REVERSION'
+                );";
+            using (var cmd = new MySqlCommand(sqlReintegro, conn))
+            {
+                cmd.Parameters.AddWithValue("@id_venta", idVenta);
+                venta.InsumosReintegrados = Convert.ToInt64(cmd.ExecuteScalar()) == 1;
+            }
+
             return venta;
         }
 
@@ -259,11 +277,14 @@ namespace CapaDatos
         // =====================================================================
 
         /// <summary>
-        /// Transacción atómica: marca la venta como Cancelada y, por cada movimiento CONSUMO_VENTA
-        /// de esa venta, regresa la cantidad a su lote y registra un movimiento REVERSION
-        /// enlazado al movimiento original (id_movimiento_origen).
+        /// Transacción atómica (RF-07, RNF-02, RNF-06): bloquea la venta (FOR UPDATE), rechaza si ya
+        /// estaba cancelada y la marca como Cancelada con su motivo, sin borrarla.
+        /// Solo si el Administrador indicó que los insumos son recuperables y no se utilizaron
+        /// (<paramref name="restaurarInventario"/>), por cada movimiento CONSUMO_VENTA de la venta
+        /// regresa esa misma cantidad a ese mismo lote y registra un movimiento REVERSION enlazado al
+        /// movimiento original (id_movimiento_origen) y al detalle de venta. Si no, el inventario no cambia.
         /// </summary>
-        public (bool Exito, string Mensaje) CancelarVenta(int idVenta, int idUsuarioAutoriza, string motivo, bool restaurarInventario = true)
+        public (bool Exito, string Mensaje) CancelarVenta(int idVenta, int idUsuarioAutoriza, string motivo, bool restaurarInventario)
         {
             using var conn = ConexionMySql.ObtenerConexion();
             using var tx = conn.BeginTransaction();
@@ -294,7 +315,8 @@ namespace CapaDatos
                     return (false, $"La venta {folio} ya estaba cancelada.");
                 }
 
-                // 2. Si se marcó reintegro, regresar cada cantidad a su lote original y registrar REVERSION
+                // 2. Solo si se marcó reintegro (insumos recuperables y no utilizados): regresar cada
+                //    cantidad a su lote original y registrar REVERSION vinculada al CONSUMO_VENTA de origen
                 if (restaurarInventario)
                 {
                     var consumos = new List<(int IdMovimiento, int IdLote, decimal Cantidad, int IdDetalleVenta)>();
@@ -524,7 +546,7 @@ namespace CapaDatos
             {
                 throw new InvalidOperationException(
                     $"Stock insuficiente de \"{nombreInsumo}\" para preparar \"{nombreProducto}\". " +
-                    $"Se necesitan {requerido:0.###} {unidad} y hay {disponibleTotal:0.###} {unidad}.");
+                    $"Se necesitan {requerido:0.######} {unidad} y hay {disponibleTotal:0.######} {unidad}.");
             }
 
             const string sqlDescontar = @"

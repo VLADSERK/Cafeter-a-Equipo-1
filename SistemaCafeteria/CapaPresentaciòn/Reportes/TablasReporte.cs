@@ -93,7 +93,7 @@ namespace CapaPresentaciòn.Reportes
                 new[]
                 {
                     NombreSeccion(SeccionReporte.Consumo),
-                    "Insumos descontados por recetas en ventas confirmadas (costo PEPS)",
+                    "Insumos descontados por recetas y no reintegrados (costo PEPS)",
                     $"{N(r.InsumosConsumidos, "insumo")} · {N(r.Consumo.Count, "lote")}",
                     Dinero(r.ConsumoTotal),
                     "Calculado"
@@ -109,8 +109,8 @@ namespace CapaPresentaciòn.Reportes
                 new[]
                 {
                     NombreSeccion(SeccionReporte.Mermas),
-                    "Pérdidas autorizadas (las pendientes y rechazadas no descuentan)",
-                    $"{N(r.MermasAutorizadas, "autorizada")} · {N(r.MermasPendientes, "pendiente")} · {N(r.MermasRechazadas, "rechazada")}",
+                    "Pérdidas autorizadas (las pendientes, rechazadas y revertidas no descuentan)",
+                    $"{N(r.MermasAutorizadas, "autorizada")} · {N(r.MermasPendientes, "pendiente")} · {N(r.MermasRechazadas, "rechazada")} · {N(r.MermasRevertidas, "revertida")}",
                     Dinero(r.MermasAutorizadasImporte),
                     "Autorizado"
                 }
@@ -150,7 +150,7 @@ namespace CapaPresentaciòn.Reportes
         private static TablaReporte Consumo(ReporteFinanciero r) => new()
         {
             Titulo = "5.2 Reporte de consumo de insumos",
-            Descripcion = "Movimientos CONSUMO_VENTA de ventas confirmadas, por lote PEPS y costo unitario de cada lote",
+            Descripcion = "Movimientos CONSUMO_VENTA no reintegrados (incluye cancelaciones sin reintegro), por lote PEPS y costo unitario",
             Columnas = new()
             {
                 new("Insumo", 30), new("Lote PEPS", 20), new("Cantidad consumida", 18, true),
@@ -188,7 +188,7 @@ namespace CapaPresentaciòn.Reportes
         private static TablaReporte Mermas(ReporteFinanciero r) => new()
         {
             Titulo = "5.4 Reporte de mermas",
-            Descripcion = $"{N(r.MermasAutorizadas, "autorizada")} · {N(r.MermasPendientes, "pendiente")} · {N(r.MermasRechazadas, "rechazada")}. Solo las autorizadas cuentan como pérdida",
+            Descripcion = $"{N(r.MermasAutorizadas, "autorizada")} · {N(r.MermasPendientes, "pendiente")} · {N(r.MermasRechazadas, "rechazada")} · {N(r.MermasRevertidas, "revertida")}. Solo las autorizadas no revertidas cuentan como pérdida",
             Columnas = new()
             {
                 new("Fecha", 11), new("Insumo", 15), new("Lote", 11), new("Cantidad", 9, true),
@@ -199,7 +199,7 @@ namespace CapaPresentaciòn.Reportes
             {
                 m.FechaMerma.ToString("dd/MM/yyyy HH:mm", Mxn), m.Insumo, m.CodigoLote, Cant(m.Cantidad, m.Unidad),
                 m.Motivo, m.RegistradoPor, m.Estado,
-                m.AutorizadoPor ?? (m.Estado == "Autorizada" ? "Automática (≤ límite)" : "—"),
+                m.AutorizadoPor ?? (m.Estado is "Autorizada" or "Revertida" ? "Automática (≤ límite)" : "—"),
                 Dinero(m.CostoEstimado)
             }).ToList(),
             Totales = new[] { "Total autorizado", "", "", "", "", "", "", "", Dinero(r.MermasAutorizadasImporte) }

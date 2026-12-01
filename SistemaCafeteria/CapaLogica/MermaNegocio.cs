@@ -174,7 +174,7 @@ namespace CapaLogica
             if (!estimacion.Alcanza)
             {
                 string donde = lote != null ? "la existencia disponible del lote" : "la existencia total del insumo";
-                return (false, "", $"La cantidad mermada no puede superar {donde} ({estimacion.Disponible:0.###}).", 0);
+                return (false, "", $"La cantidad mermada no puede superar {donde} ({estimacion.Disponible:0.######}).", 0);
             }
 
             decimal costoEstimado = estimacion.CostoEstimado;
@@ -215,7 +215,7 @@ namespace CapaLogica
 
             string destino = lote != null
                 ? $"al lote {lote.CodigoLote}"
-                : $"por PEPS a {string.Join(", ", estimacion.Asignacion.Select(a => $"{a.Lote.CodigoLote} ({a.Cantidad:0.###})"))}";
+                : $"por PEPS a {string.Join(", ", estimacion.Asignacion.Select(a => $"{a.Lote.CodigoLote} ({a.Cantidad:0.######})"))}";
 
             try
             {
