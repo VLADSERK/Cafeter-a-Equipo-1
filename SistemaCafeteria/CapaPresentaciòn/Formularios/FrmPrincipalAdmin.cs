@@ -1,5 +1,4 @@
 ﻿using System;
-using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
@@ -15,7 +14,7 @@ namespace CapaPresentaciòn.Formularios
         private Label _lblMarcaSistema = null!;
         private Panel _sepInferior = null!;
 
-        // Los 7 botones exactos del menú lateral
+        // Los 8 botones del menú lateral
         private Button _btnNavDashboard = null!;
         private Button _btnNavInventario = null!;
         private Button _btnNavCatalogo = null!;
@@ -23,6 +22,7 @@ namespace CapaPresentaciòn.Formularios
         private Button _btnNavHistorial = null!;
         private Button _btnNavReporteFinanciero = null!;
         private Button _btnNavConfiguracion = null!;
+        private Button _btnNavRespaldo = null!;
         private Button _btnNavSalir = null!;
 
         private Button? _botonActivoActual;
@@ -42,7 +42,7 @@ namespace CapaPresentaciòn.Formularios
             WindowState = FormWindowState.Maximized;
             StartPosition = FormStartPosition.CenterScreen;
 
-            // 1. Barra lateral izquierda con borde sutil y estética limpia
+            // 1. Barra lateral izquierda
             _pnlSidebar = new Panel
             {
                 Dock = DockStyle.Left,
@@ -75,6 +75,7 @@ namespace CapaPresentaciòn.Formularios
             _btnNavHistorial = CrearBotonLateral("Historial", yInicio + pasoY * 4, () => AbrirHistorial());
             _btnNavReporteFinanciero = CrearBotonLateral("Reporte financiero", yInicio + pasoY * 5, () => AbrirReporteFinanciero());
             _btnNavConfiguracion = CrearBotonLateral("Configuración global", yInicio + pasoY * 6, () => AbrirConfiguracionGlobal());
+            _btnNavRespaldo = CrearBotonLateral("Respaldo de BD", yInicio + pasoY * 7, () => AbrirRespaldoBd());
 
             // Línea divisoria inferior
             _sepInferior = new Panel
@@ -111,6 +112,7 @@ namespace CapaPresentaciòn.Formularios
                 _btnNavHistorial,
                 _btnNavReporteFinanciero,
                 _btnNavConfiguracion,
+                _btnNavRespaldo,
                 _sepInferior,
                 _btnNavSalir
             });
@@ -150,7 +152,6 @@ namespace CapaPresentaciòn.Formularios
             btn.FlatAppearance.BorderSize = 0;
             btn.FlatAppearance.MouseOverBackColor = ColorTranslator.FromHtml("#DFD9D2");
 
-            // Dibujar esquinas redondeadas en el botón activo
             btn.Paint += (s, e) =>
             {
                 if (_botonActivoActual == btn)
@@ -202,7 +203,8 @@ namespace CapaPresentaciòn.Formularios
                 _btnNavAutorizaciones,
                 _btnNavHistorial,
                 _btnNavReporteFinanciero,
-                _btnNavConfiguracion
+                _btnNavConfiguracion,
+                _btnNavRespaldo
             };
 
             foreach (var b in botones)
@@ -220,8 +222,6 @@ namespace CapaPresentaciòn.Formularios
             _pnlSidebar.Visible = mostrarSidebar;
             MarcarBotonActivo(botonActivo);
 
-            // Cada pestaña se crea nueva al abrirla (carga existencias frescas de MySQL);
-            // la anterior se libera para no dejarla viva en memoria con sus eventos.
             var anteriores = new Control[_panelContenido.Controls.Count];
             _panelContenido.Controls.CopyTo(anteriores, 0);
             _panelContenido.Controls.Clear();
@@ -232,10 +232,6 @@ namespace CapaPresentaciòn.Formularios
             nuevaVista.BringToFront();
         }
 
-        /// <summary>
-        /// Libera las vistas anteriores después de terminar el evento actual: el cambio de pestaña
-        /// puede venir de un botón de la propia vista que se está quitando.
-        /// </summary>
         private void LiberarDespues(Control[] vistas)
         {
             if (vistas.Length == 0) return;
@@ -257,7 +253,35 @@ namespace CapaPresentaciòn.Formularios
             menuAdmin.IrAConfiguracion += (s, e) => AbrirConfiguracionGlobal();
             menuAdmin.SalirSesion += (s, e) => Close();
 
+            // Botón redondeado en la zona libre del encabezado superior (sin tocar la fecha)
+            Button btnAccesoRespaldo = new Button
+            {
+                Text = "Respaldo y Restauración BD",
+                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+                ForeColor = Color.White,
+                BackColor = TemaCafeteria.CafePrimario,
+                FlatStyle = FlatStyle.Flat,
+                Size = new Size(255, 38),
+                Cursor = Cursors.Hand
+            };
+            btnAccesoRespaldo.FlatAppearance.BorderSize = 0;
+            btnAccesoRespaldo.FlatAppearance.MouseOverBackColor = ColorTranslator.FromHtml("#3E2723");
+            btnAccesoRespaldo.Region = new Region(CrearRutaRedondeada(new Rectangle(0, 0, 255, 38), 10));
+            btnAccesoRespaldo.Click += (s, e) => AbrirRespaldoBd();
+
+            void PosicionarBotonRespaldo()
+            {
+                // Deja 340 px libres a la derecha para la fecha y el estado operativo
+                int x = Math.Max(490, menuAdmin.ClientSize.Width - btnAccesoRespaldo.Width - 340);
+                btnAccesoRespaldo.Location = new Point(x, 26);
+            }
+
+            menuAdmin.Resize += (s, e) => PosicionarBotonRespaldo();
+            menuAdmin.Controls.Add(btnAccesoRespaldo);
+            btnAccesoRespaldo.BringToFront();
+
             CambiarVista(menuAdmin, mostrarSidebar: false, botonActivo: _btnNavDashboard);
+            PosicionarBotonRespaldo();
         }
 
         private void AbrirInventarioGlobal()
@@ -277,6 +301,7 @@ namespace CapaPresentaciòn.Formularios
             UC_AutorizacionMermas vistaAutorizaciones = new UC_AutorizacionMermas();
             CambiarVista(vistaAutorizaciones, mostrarSidebar: true, botonActivo: _btnNavAutorizaciones);
         }
+
         private void AbrirHistorial()
         {
             UC_HistorialVentas vistaHistorial = new UC_HistorialVentas();
@@ -293,6 +318,12 @@ namespace CapaPresentaciòn.Formularios
         {
             UC_ConfiguracionGlobal vistaConfig = new UC_ConfiguracionGlobal();
             CambiarVista(vistaConfig, mostrarSidebar: true, botonActivo: _btnNavConfiguracion);
+        }
+
+        private void AbrirRespaldoBd()
+        {
+            UC_RespaldoBaseDatos vistaRespaldo = new UC_RespaldoBaseDatos();
+            CambiarVista(vistaRespaldo, mostrarSidebar: true, botonActivo: _btnNavRespaldo);
         }
     }
 }

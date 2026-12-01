@@ -9,6 +9,8 @@ namespace CapaDatos
         private static string _cadenaConexion =
             "Server=localhost;Port=3306;Database=cafeteria_db;User ID=root;Password=123456;SslMode=Preferred;";
 
+        public static string CadenaConexion => _cadenaConexion;
+
         public static void ConfigurarCadena(string cadenaConexion)
         {
             if (!string.IsNullOrWhiteSpace(cadenaConexion))
