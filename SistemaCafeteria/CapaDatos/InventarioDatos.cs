@@ -74,10 +74,13 @@ namespace CapaDatos
             return Convert.ToInt32(cmd.ExecuteScalar());
         }
 
-        public List<Insumo> ObtenerInsumosConStock()
+        public List<Insumo> ObtenerInsumosConStock() => ObtenerInsumosConStock(incluirInactivos: false);
+
+        /// <summary>Insumos con su existencia. incluirInactivos = true solo para la vista del Administrador.</summary>
+        public List<Insumo> ObtenerInsumosConStock(bool incluirInactivos)
         {
             var lista = new List<Insumo>();
-            const string sql = @"
+            string sql = $@"
                 SELECT i.id_insumo,
                        i.id_unidad,
                        i.categoria,
@@ -90,7 +93,7 @@ namespace CapaDatos
                 FROM Insumo i
                 INNER JOIN UnidadMedida u ON i.id_unidad = u.id_unidad
                 LEFT JOIN Lote l ON i.id_insumo = l.id_insumo AND l.cantidad_disponible > 0
-                WHERE i.estado = TRUE
+                {(incluirInactivos ? "" : "WHERE i.estado = TRUE")}
                 GROUP BY i.id_insumo, i.id_unidad, i.categoria, i.nombre, i.stock_minimo, i.stock_maximo, i.estado, u.abreviatura
                 ORDER BY i.nombre ASC;";
 
@@ -132,6 +135,239 @@ namespace CapaDatos
             cmd.Parameters.AddWithValue("@stock_maximo", insumo.StockMaximo);
 
             return Convert.ToInt32(cmd.ExecuteScalar());
+        }
+
+        // =====================================================================
+        // GESTIÓN DE INSUMOS (Administrador)
+        // =====================================================================
+
+        /// <summary>Un insumo por id, activo o no (para editarlo).</summary>
+        public Insumo? ObtenerInsumoPorId(int idInsumo)
+        {
+            const string sql = @"
+                SELECT i.id_insumo, i.id_unidad, i.categoria, i.nombre, i.stock_minimo, i.stock_maximo, i.estado,
+                       u.abreviatura AS unidad_abrev
+                FROM Insumo i
+                INNER JOIN UnidadMedida u ON u.id_unidad = i.id_unidad
+                WHERE i.id_insumo = @id;";
+
+            using var conn = ConexionMySql.ObtenerConexion();
+            using var cmd = new MySqlCommand(sql, conn);
+            cmd.Parameters.AddWithValue("@id", idInsumo);
+            using var reader = cmd.ExecuteReader();
+            if (!reader.Read())
+                return null;
+
+            return new Insumo
+            {
+                IdInsumo = reader.GetInt32("id_insumo"),
+                IdUnidad = reader.GetInt32("id_unidad"),
+                Categoria = reader.IsDBNull(reader.GetOrdinal("categoria")) ? "General" : reader.GetString("categoria"),
+                Nombre = reader.GetString("nombre"),
+                StockMinimo = reader.GetDecimal("stock_minimo"),
+                StockMaximo = reader.GetDecimal("stock_maximo"),
+                Estado = reader.GetBoolean("estado"),
+                UnidadAbreviatura = reader.GetString("unidad_abrev")
+            };
+        }
+
+        /// <summary>
+        /// Busca otro insumo con el mismo nombre (activo o inactivo) sin distinguir mayúsculas/minúsculas,
+        /// espacios al inicio/fin ni espacios repetidos. La collation utf8mb4_unicode_ci tampoco distingue
+        /// acentos, igual que el índice UNIQUE de Insumo.nombre.
+        /// </summary>
+        public (int IdInsumo, string Nombre, bool Activo)? BuscarInsumoPorNombre(string nombreNormalizado, int idExcluir = 0)
+        {
+            const string sql = @"
+                SELECT id_insumo, nombre, estado
+                FROM Insumo
+                WHERE LOWER(REGEXP_REPLACE(TRIM(nombre), '[[:space:]]+', ' ')) = LOWER(@nombre)
+                  AND id_insumo <> @excluir
+                LIMIT 1;";
+
+            using var conn = ConexionMySql.ObtenerConexion();
+            using var cmd = new MySqlCommand(sql, conn);
+            cmd.Parameters.AddWithValue("@nombre", nombreNormalizado);
+            cmd.Parameters.AddWithValue("@excluir", idExcluir);
+            using var reader = cmd.ExecuteReader();
+            if (!reader.Read())
+                return null;
+
+            return (reader.GetInt32("id_insumo"), reader.GetString("nombre"), reader.GetBoolean("estado"));
+        }
+
+        /// <summary>
+        /// Actualiza nombre, categoría, unidad y stock máximo. El stock mínimo no se toca
+        /// (ya no se captura; conserva su valor y no interviene en el semáforo).
+        /// </summary>
+        public void ActualizarInsumo(Insumo insumo)
+        {
+            const string sql = @"
+                UPDATE Insumo
+                SET nombre = @nombre,
+                    categoria = @categoria,
+                    id_unidad = @id_unidad,
+                    stock_maximo = @stock_maximo
+                WHERE id_insumo = @id;";
+
+            using var conn = ConexionMySql.ObtenerConexion();
+            using var cmd = new MySqlCommand(sql, conn);
+            cmd.Parameters.AddWithValue("@nombre", insumo.Nombre.Trim());
+            cmd.Parameters.AddWithValue("@categoria", string.IsNullOrWhiteSpace(insumo.Categoria) ? "General" : insumo.Categoria.Trim());
+            cmd.Parameters.AddWithValue("@id_unidad", insumo.IdUnidad);
+            cmd.Parameters.AddWithValue("@stock_maximo", insumo.StockMaximo);
+            cmd.Parameters.AddWithValue("@id", insumo.IdInsumo);
+            cmd.ExecuteNonQuery();
+        }
+
+        /// <summary>Categorías ya usadas por los insumos (para sugerirlas en el formulario).</summary>
+        public List<string> ObtenerCategoriasInsumo()
+        {
+            var lista = new List<string>();
+            using var conn = ConexionMySql.ObtenerConexion();
+            using var cmd = new MySqlCommand("SELECT DISTINCT categoria FROM Insumo ORDER BY categoria;", conn);
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+                lista.Add(reader.GetString(0));
+            return lista;
+        }
+
+        public UsoInsumo ObtenerUsoInsumo(int idInsumo)
+        {
+            using var conn = ConexionMySql.ObtenerConexion();
+            return ObtenerUsoInsumo(conn, null, idInsumo);
+        }
+
+        private static UsoInsumo ObtenerUsoInsumo(MySqlConnection conn, MySqlTransaction? tx, int idInsumo)
+        {
+            var uso = new UsoInsumo();
+
+            const string sqlConteos = @"
+                SELECT (SELECT COUNT(*) FROM Lote WHERE id_insumo = @id) AS lotes,
+                       (SELECT COALESCE(SUM(cantidad_disponible), 0) FROM Lote
+                         WHERE id_insumo = @id AND cantidad_disponible > 0) AS existencia,
+                       (SELECT COUNT(*) FROM DetalleReceta WHERE id_insumo = @id) AS lineas,
+                       (SELECT COUNT(*) FROM Merma WHERE id_insumo = @id) AS mermas,
+                       (SELECT COUNT(*) FROM HistorialRecetaVenta WHERE id_insumo = @id) AS consumos;";
+            using (var cmd = new MySqlCommand(sqlConteos, conn, tx))
+            {
+                cmd.Parameters.AddWithValue("@id", idInsumo);
+                using var reader = cmd.ExecuteReader();
+                if (reader.Read())
+                {
+                    uso.Lotes = Convert.ToInt32(reader["lotes"]);
+                    uso.Existencia = Convert.ToDecimal(reader["existencia"]);
+                    uso.LineasReceta = Convert.ToInt32(reader["lineas"]);
+                    uso.Mermas = Convert.ToInt32(reader["mermas"]);
+                    uso.ConsumosVenta = Convert.ToInt32(reader["consumos"]);
+                }
+            }
+
+            const string sqlProductos = @"
+                SELECT DISTINCT p.nombre
+                FROM DetalleReceta dr
+                INNER JOIN VersionReceta vr ON vr.id_version_receta = dr.id_version_receta
+                INNER JOIN Producto p       ON p.id_producto = vr.id_producto
+                WHERE dr.id_insumo = @id AND vr.estado = TRUE AND p.estado = 'Activo'
+                ORDER BY p.nombre;";
+            using (var cmd = new MySqlCommand(sqlProductos, conn, tx))
+            {
+                cmd.Parameters.AddWithValue("@id", idInsumo);
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                    uso.ProductosConRecetaVigente.Add(reader.GetString(0));
+            }
+
+            return uso;
+        }
+
+        /// <summary>
+        /// Desactiva o reactiva un insumo. Para desactivar vuelve a comprobar, con el insumo bloqueado,
+        /// que no tenga existencia ni esté en una receta vigente de un producto activo
+        /// (si no, sus lotes dejarían de verse y las ventas seguirían consumiéndolo).
+        /// </summary>
+        /// <returns>null si se aplicó; si no, el uso que lo impide.</returns>
+        public UsoInsumo? CambiarEstadoInsumo(int idInsumo, bool activo)
+        {
+            using var conn = ConexionMySql.ObtenerConexion();
+            using var tx = conn.BeginTransaction();
+            try
+            {
+                using (var cmdLock = new MySqlCommand("SELECT id_insumo FROM Insumo WHERE id_insumo = @id FOR UPDATE;", conn, tx))
+                {
+                    cmdLock.Parameters.AddWithValue("@id", idInsumo);
+                    if (cmdLock.ExecuteScalar() == null)
+                        throw new InvalidOperationException("El insumo ya no existe en la base de datos.");
+                }
+
+                if (!activo)
+                {
+                    var uso = ObtenerUsoInsumo(conn, tx, idInsumo);
+                    if (uso.Existencia > 0 || uso.ProductosConRecetaVigente.Count > 0)
+                    {
+                        tx.Rollback();
+                        return uso;
+                    }
+                }
+
+                using (var cmd = new MySqlCommand("UPDATE Insumo SET estado = @estado WHERE id_insumo = @id;", conn, tx))
+                {
+                    cmd.Parameters.AddWithValue("@estado", activo);
+                    cmd.Parameters.AddWithValue("@id", idInsumo);
+                    cmd.ExecuteNonQuery();
+                }
+
+                tx.Commit();
+                return null;
+            }
+            catch
+            {
+                tx.Rollback();
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Borra físicamente un insumo SIN historial (sin lotes, líneas de receta, mermas ni consumos).
+        /// Con el insumo bloqueado vuelve a comprobarlo; si tiene historial no borra nada (RNF-04).
+        /// </summary>
+        public (bool Existia, UsoInsumo? Uso) EliminarInsumoSinHistorial(int idInsumo)
+        {
+            using var conn = ConexionMySql.ObtenerConexion();
+            using var tx = conn.BeginTransaction();
+            try
+            {
+                using (var cmdLock = new MySqlCommand("SELECT id_insumo FROM Insumo WHERE id_insumo = @id FOR UPDATE;", conn, tx))
+                {
+                    cmdLock.Parameters.AddWithValue("@id", idInsumo);
+                    if (cmdLock.ExecuteScalar() == null)
+                    {
+                        tx.Rollback();
+                        return (false, null);
+                    }
+                }
+
+                var uso = ObtenerUsoInsumo(conn, tx, idInsumo);
+                if (uso.TieneHistorial)
+                {
+                    tx.Rollback();
+                    return (true, uso);
+                }
+
+                using (var cmd = new MySqlCommand("DELETE FROM Insumo WHERE id_insumo = @id;", conn, tx))
+                {
+                    cmd.Parameters.AddWithValue("@id", idInsumo);
+                    cmd.ExecuteNonQuery();
+                }
+
+                tx.Commit();
+                return (true, null);
+            }
+            catch
+            {
+                tx.Rollback();
+                throw;
+            }
         }
 
         /// <summary>
@@ -344,11 +580,22 @@ namespace CapaDatos
         /// documento que los originó (recepción/proveedor, folio de venta y producto, o merma).
         /// </summary>
         public List<MovimientoKardex> ObtenerKardexLote(int idLote)
+            => ObtenerMovimientos("m.id_lote = @id", idLote);
+
+        /// <summary>
+        /// Movimientos consolidados de un insumo: los de todos sus lotes en orden cronológico,
+        /// con el código de lote de cada uno (misma consulta que el kardex por lote).
+        /// </summary>
+        public List<MovimientoKardex> ObtenerMovimientosInsumo(int idInsumo)
+            => ObtenerMovimientos("l.id_insumo = @id", idInsumo);
+
+        private static List<MovimientoKardex> ObtenerMovimientos(string filtro, int id)
         {
-            const string sql = @"
+            string sql = $@"
                 SELECT m.id_movimiento, m.tipo, m.cantidad, m.fecha_movimiento, m.observaciones,
                        u.nombre       AS usuario,
                        l.id_recepcion,
+                       l.codigo_lote,
                        pr.nombre      AS proveedor,
                        v.folio,
                        p.nombre       AS producto,
@@ -363,14 +610,14 @@ namespace CapaDatos
                 LEFT  JOIN Venta v       ON v.id_venta      = d.id_venta
                 LEFT  JOIN Producto p    ON p.id_producto   = d.id_producto
                 LEFT  JOIN Merma mm      ON mm.id_merma     = m.id_merma
-                WHERE m.id_lote = @id_lote
+                WHERE {filtro}
                 ORDER BY m.fecha_movimiento ASC, m.id_movimiento ASC;";
 
             var lista = new List<MovimientoKardex>();
 
             using var conn = ConexionMySql.ObtenerConexion();
             using var cmd = new MySqlCommand(sql, conn);
-            cmd.Parameters.AddWithValue("@id_lote", idLote);
+            cmd.Parameters.AddWithValue("@id", id);
             using var reader = cmd.ExecuteReader();
 
             string? Texto(string col) => reader.IsDBNull(reader.GetOrdinal(col)) ? null : reader.GetString(col);
@@ -387,6 +634,7 @@ namespace CapaDatos
                     Observaciones = Texto("observaciones"),
                     Usuario = reader.GetString("usuario"),
                     IdRecepcion = Entero("id_recepcion"),
+                    CodigoLote = Texto("codigo_lote"),
                     Proveedor = Texto("proveedor"),
                     FolioVenta = Texto("folio"),
                     Producto = Texto("producto"),

@@ -54,6 +54,8 @@ namespace CapaDatos
                         FROM VersionReceta vr
                         WHERE vr.id_producto = p.id_producto
                           AND vr.estado = TRUE
+                          AND EXISTS (SELECT 1 FROM DetalleReceta dr
+                                      WHERE dr.id_version_receta = vr.id_version_receta)
                         ORDER BY vr.numero_version DESC
                         LIMIT 1) AS id_version_activa
                 FROM Producto p
@@ -92,6 +94,8 @@ namespace CapaDatos
                         FROM VersionReceta vr
                         WHERE vr.id_producto = p.id_producto
                           AND vr.estado = TRUE
+                          AND EXISTS (SELECT 1 FROM DetalleReceta dr
+                                      WHERE dr.id_version_receta = vr.id_version_receta)
                         ORDER BY vr.numero_version DESC
                         LIMIT 1) AS id_version_activa
                 FROM Producto p
@@ -221,6 +225,78 @@ namespace CapaDatos
             cmd.ExecuteNonQuery();
         }
 
+        /// <summary>True si el producto aparece en alguna venta (DetalleVenta; HistorialRecetaVenta cuelga de ella).</summary>
+        public bool ProductoTieneVentas(int idProducto)
+        {
+            const string sql = "SELECT EXISTS (SELECT 1 FROM DetalleVenta WHERE id_producto = @id_producto);";
+
+            using var conn = ConexionMySql.ObtenerConexion();
+            using var cmd = new MySqlCommand(sql, conn);
+            cmd.Parameters.AddWithValue("@id_producto", idProducto);
+            return Convert.ToInt32(cmd.ExecuteScalar()) != 0;
+        }
+
+        /// <summary>
+        /// Borrado físico de un producto SIN ventas (RNF-04), en una transacción:
+        /// bloquea el producto, vuelve a comprobar que no tenga ventas y borra DetalleReceta →
+        /// VersionReceta → Producto. Si tiene ventas no borra nada.
+        /// El bloqueo FOR UPDATE serializa con una venta en curso: el INSERT en DetalleVenta toma un
+        /// bloqueo compartido sobre el producto por la llave foránea, así que no se cuela entre la
+        /// comprobación y el borrado.
+        /// </summary>
+        public (bool Existia, bool TieneVentas) EliminarProductoSinVentas(int idProducto)
+        {
+            using var conn = ConexionMySql.ObtenerConexion();
+            using var tx = conn.BeginTransaction();
+
+            try
+            {
+                using (var cmdLock = new MySqlCommand(
+                    "SELECT id_producto FROM Producto WHERE id_producto = @id_producto FOR UPDATE;", conn, tx))
+                {
+                    cmdLock.Parameters.AddWithValue("@id_producto", idProducto);
+                    if (cmdLock.ExecuteScalar() == null)
+                    {
+                        tx.Rollback();
+                        return (false, false);
+                    }
+                }
+
+                using (var cmdVentas = new MySqlCommand(
+                    "SELECT EXISTS (SELECT 1 FROM DetalleVenta WHERE id_producto = @id_producto);", conn, tx))
+                {
+                    cmdVentas.Parameters.AddWithValue("@id_producto", idProducto);
+                    if (Convert.ToInt32(cmdVentas.ExecuteScalar()) != 0)
+                    {
+                        tx.Rollback();
+                        return (true, true);
+                    }
+                }
+
+                const string sqlDetalles = @"
+                    DELETE dr FROM DetalleReceta dr
+                    INNER JOIN VersionReceta vr ON vr.id_version_receta = dr.id_version_receta
+                    WHERE vr.id_producto = @id_producto;";
+                const string sqlVersiones = "DELETE FROM VersionReceta WHERE id_producto = @id_producto;";
+                const string sqlProducto = "DELETE FROM Producto WHERE id_producto = @id_producto;";
+
+                foreach (var sql in new[] { sqlDetalles, sqlVersiones, sqlProducto })
+                {
+                    using var cmd = new MySqlCommand(sql, conn, tx);
+                    cmd.Parameters.AddWithValue("@id_producto", idProducto);
+                    cmd.ExecuteNonQuery();
+                }
+
+                tx.Commit();
+                return (true, false);
+            }
+            catch
+            {
+                tx.Rollback();
+                throw;
+            }
+        }
+
         public bool ExisteNombreProducto(string nombre, int idProductoExcluir = 0)
         {
             const string sql = @"
@@ -328,6 +404,10 @@ namespace CapaDatos
         /// </summary>
         public int GuardarNuevaVersionReceta(int idProducto, List<DetalleReceta> ingredientes)
         {
+            // Defensa en la capa de datos: nunca se persiste una versión de receta sin insumos.
+            if (ingredientes == null || ingredientes.Count == 0)
+                throw new ArgumentException("La receta debe tener al menos un insumo con una cantidad válida.", nameof(ingredientes));
+
             using var conn = ConexionMySql.ObtenerConexion();
             using var tx = conn.BeginTransaction();
 
@@ -396,6 +476,97 @@ namespace CapaDatos
 
                 tx.Commit();
                 return idVersion;
+            }
+            catch
+            {
+                tx.Rollback();
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Transacción atómica que quita la receta vigente de un producto sin tocar el historial (RNF-04):
+        /// - La versión vigente que NO se ha usado en ninguna venta se borra físicamente (con su DetalleReceta).
+        /// - La versión vigente que SÍ se usó en ventas solo se desactiva (estado = FALSE), porque
+        ///   DetalleVenta.id_version_receta la referencia y el historial debe seguir mostrando qué receta se usó.
+        /// Las versiones anteriores (ya inactivas) no se modifican. HistorialRecetaVenta, Lote y
+        /// MovimientoInventario no se tocan.
+        /// </summary>
+        /// <returns>TeniaReceta = false si no había versión vigente; cuántas versiones se borraron y cuántas se conservaron desactivadas.</returns>
+        public (bool TeniaReceta, int Eliminadas, int Conservadas) EliminarRecetaVigente(int idProducto)
+        {
+            using var conn = ConexionMySql.ObtenerConexion();
+            using var tx = conn.BeginTransaction();
+
+            try
+            {
+                // 1. Bloquear el producto (misma estrategia que GuardarNuevaVersionReceta)
+                const string sqlLock = "SELECT id_producto FROM Producto WHERE id_producto = @id_producto FOR UPDATE;";
+                using (var cmdLock = new MySqlCommand(sqlLock, conn, tx))
+                {
+                    cmdLock.Parameters.AddWithValue("@id_producto", idProducto);
+                    if (cmdLock.ExecuteScalar() == null)
+                        throw new InvalidOperationException("El producto ya no existe en la base de datos.");
+                }
+
+                // 2. Versiones vigentes y si alguna venta las usa
+                var vigentes = new List<(int IdVersion, bool UsadaEnVentas)>();
+                const string sqlVigentes = @"
+                    SELECT vr.id_version_receta,
+                           EXISTS (SELECT 1 FROM DetalleVenta dv
+                                   WHERE dv.id_version_receta = vr.id_version_receta) AS usada
+                    FROM VersionReceta vr
+                    WHERE vr.id_producto = @id_producto AND vr.estado = TRUE
+                    FOR UPDATE;";
+                using (var cmdVig = new MySqlCommand(sqlVigentes, conn, tx))
+                {
+                    cmdVig.Parameters.AddWithValue("@id_producto", idProducto);
+                    using var reader = cmdVig.ExecuteReader();
+                    while (reader.Read())
+                        vigentes.Add((reader.GetInt32("id_version_receta"), Convert.ToInt32(reader["usada"]) != 0));
+                }
+
+                if (vigentes.Count == 0)
+                {
+                    tx.Rollback();
+                    return (false, 0, 0);
+                }
+
+                int eliminadas = 0, conservadas = 0;
+
+                foreach (var (idVersion, usada) in vigentes)
+                {
+                    if (usada)
+                    {
+                        // 3a. Usada en ventas: solo desactivar para conservar el historial (RNF-04)
+                        using var cmdDes = new MySqlCommand(
+                            "UPDATE VersionReceta SET estado = FALSE WHERE id_version_receta = @id_version;", conn, tx);
+                        cmdDes.Parameters.AddWithValue("@id_version", idVersion);
+                        cmdDes.ExecuteNonQuery();
+                        conservadas++;
+                    }
+                    else
+                    {
+                        // 3b. Nunca vendida: borrar ingredientes y versión
+                        using (var cmdDet = new MySqlCommand(
+                            "DELETE FROM DetalleReceta WHERE id_version_receta = @id_version;", conn, tx))
+                        {
+                            cmdDet.Parameters.AddWithValue("@id_version", idVersion);
+                            cmdDet.ExecuteNonQuery();
+                        }
+
+                        using (var cmdVer = new MySqlCommand(
+                            "DELETE FROM VersionReceta WHERE id_version_receta = @id_version;", conn, tx))
+                        {
+                            cmdVer.Parameters.AddWithValue("@id_version", idVersion);
+                            cmdVer.ExecuteNonQuery();
+                        }
+                        eliminadas++;
+                    }
+                }
+
+                tx.Commit();
+                return (true, eliminadas, conservadas);
             }
             catch
             {

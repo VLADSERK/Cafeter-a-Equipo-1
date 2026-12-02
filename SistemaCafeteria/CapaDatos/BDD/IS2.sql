@@ -197,8 +197,7 @@ CREATE UNIQUE INDEX `VersionReceta_index_0` ON `VersionReceta` (`id_producto`, `
 
 ALTER TABLE `Usuario` ADD FOREIGN KEY (`id_rol`) REFERENCES `Rol` (`id_rol`);
 ALTER TABLE `Producto` ADD FOREIGN KEY (`id_categoria`) REFERENCES `Categoria` (`id_categoria`);
-ALTER TABLE `Insumo` ADD FOREIGN KEY (`id_unidad`) REFERENCES `UnidadMedida` (`id_unidad`);
-ALTER TABLE `VersionReceta` ADD FOREIGN KEY (`id_producto`) REFERENCES `Producto` (`id_producto`);
+ALTER TABLE `Insumo` ADD FOREIGN KEY (`id_unidad`) REFERENCES `UnidadMedida` (`id_unidad`);ALTER TABLE `VersionReceta` ADD FOREIGN KEY (`id_producto`) REFERENCES `Producto` (`id_producto`);
 ALTER TABLE `DetalleReceta` ADD FOREIGN KEY (`id_version_receta`) REFERENCES `VersionReceta` (`id_version_receta`);
 ALTER TABLE `DetalleReceta` ADD FOREIGN KEY (`id_insumo`) REFERENCES `Insumo` (`id_insumo`);
 ALTER TABLE `DetalleReceta` ADD FOREIGN KEY (`id_unidad`) REFERENCES `UnidadMedida` (`id_unidad`);

@@ -76,6 +76,17 @@ namespace CapaPresentaciòn.Controles
             InicializarLogicaMysql();
         }
 
+        /// <summary>
+        /// Opcional (lo usa la ventana del Administrador): deja elegido el insumo.
+        /// No cambia nada si no se llama, así que el flujo del cajero sigue igual.
+        /// </summary>
+        public void Preseleccionar(int idInsumo)
+        {
+            var insumo = _insumosDisponibles.FirstOrDefault(i => i.IdInsumo == idInsumo);
+            if (insumo != null)
+                _cmbInsumo.SelectedItem = insumo;
+        }
+
         /// <summary>Texto de la ruta superior (la ventana del Administrador la cambia a su contexto).</summary>
         public string Ruta
         {

@@ -76,12 +76,16 @@ namespace CapaLogica
         /// true para incluir también los lotes con existencia 0 (para consultar su kardex).
         /// El semáforo y la valorización no cambian, porque esos lotes suman 0.
         /// </param>
-        public List<ResumenInsumoInventario> ObtenerResumenInventarioCompleto(bool incluirLotesAgotados = false)
+        /// <param name="incluirInactivos">
+        /// true solo en la vista del Administrador para listar también los insumos desactivados
+        /// (Insumo.Estado = false). El semáforo se calcula igual para todos.
+        /// </param>
+        public List<ResumenInsumoInventario> ObtenerResumenInventarioCompleto(bool incluirLotesAgotados = false, bool incluirInactivos = false)
         {
             ExigirPermiso(Operacion.ConsultarInventario);
 
             var config = _configDatos.ObtenerConfiguracion();
-            var insumos = _inventarioDatos.ObtenerInsumosConStock();
+            var insumos = _inventarioDatos.ObtenerInsumosConStock(incluirInactivos);
             var lotesPorInsumo = _inventarioDatos.ObtenerLotesPeps(soloConDisponibilidad: !incluirLotesAgotados)
                 .GroupBy(l => l.IdInsumo)
                 .ToDictionary(g => g.Key, g => g.ToList());   // GroupBy conserva el orden PEPS de MySQL
@@ -145,7 +149,45 @@ namespace CapaLogica
             try
             {
                 var movimientos = _inventarioDatos.ObtenerKardexLote(idLote);
-                decimal saldo = 0m;
+                DescribirMovimientos(movimientos);
+                return (true, string.Empty, movimientos);
+            }
+            catch (Exception ex)
+            {
+                return (false, $"No se pudo consultar el historial del lote en MySQL:\n{ex.Message}", new());
+            }
+        }
+
+        /// <summary>
+        /// Movimientos consolidados del insumo (todos sus lotes) en orden cronológico. El saldo es la
+        /// existencia total del insumo después de cada movimiento.
+        /// </summary>
+        public (bool Exito, string Mensaje, List<MovimientoKardex> Movimientos) ObtenerMovimientosInsumo(int idInsumo)
+        {
+            var permiso = Permisos.Verificar(Operacion.ConsultarInventario);
+            if (!permiso.Exito)
+                return (false, permiso.Mensaje, new());
+
+            if (idInsumo <= 0)
+                return (false, "Selecciona un insumo válido.", new());
+
+            try
+            {
+                var movimientos = _inventarioDatos.ObtenerMovimientosInsumo(idInsumo);
+                DescribirMovimientos(movimientos);
+                return (true, string.Empty, movimientos);
+            }
+            catch (Exception ex)
+            {
+                return (false, $"No se pudo consultar el historial del insumo en MySQL:\n{ex.Message}", new());
+            }
+        }
+
+        /// <summary>Calcula entrada/salida, saldo acumulado, descripción y referencia de origen de cada movimiento.</summary>
+        private static void DescribirMovimientos(List<MovimientoKardex> movimientos)
+        {
+            decimal saldo = 0m;
+            {
 
                 foreach (var m in movimientos)
                 {
@@ -170,12 +212,6 @@ namespace CapaLogica
                         _ => (m.Tipo, m.Observaciones ?? "—")
                     };
                 }
-
-                return (true, string.Empty, movimientos);
-            }
-            catch (Exception ex)
-            {
-                return (false, $"No se pudo consultar el historial del lote en MySQL:\n{ex.Message}", new());
             }
         }
 
@@ -332,44 +368,238 @@ namespace CapaLogica
         }
 
         public (bool Exito, string Mensaje) CrearNuevoInsumo(
-     string nombre,
-     int idUnidad,
-     decimal stockMaximo,
-     string categoria = "General",
-     decimal stockMinimo = 1.000m)
+            string nombre,
+            int idUnidad,
+            decimal stockMaximo,
+            string categoria = "General",
+            decimal stockMinimo = 1.000m)
+        {
+            var r = GuardarInsumo(new Insumo
+            {
+                Nombre = nombre,
+                IdUnidad = idUnidad,
+                StockMaximo = stockMaximo,
+                Categoria = categoria,
+                StockMinimo = stockMinimo
+            });
+            return (r.Exito, r.Mensaje);
+        }
+
+        // =====================================================================
+        // GESTIÓN DE INSUMOS (solo Administrador · RF-04, RNF-03, RNF-04)
+        // =====================================================================
+
+        /// <summary>Mayor valor que cabe en DECIMAL(12,3) (stock mínimo y máximo).</summary>
+        private const decimal StockLimiteBd = 999_999_999.999m;
+
+        /// <summary>Quita espacios al inicio/fin y junta los espacios repetidos: "  Leche   Entera " → "Leche Entera".</summary>
+        public static string NormalizarNombreInsumo(string? nombre)
+            => System.Text.RegularExpressions.Regex.Replace((nombre ?? string.Empty).Trim(), @"\s+", " ");
+
+        public Insumo? ObtenerInsumo(int idInsumo)
+        {
+            ExigirPermiso(Operacion.AdministrarInsumosProveedores);
+            return _inventarioDatos.ObtenerInsumoPorId(idInsumo);
+        }
+
+        public List<string> ObtenerCategoriasInsumo()
+        {
+            ExigirPermiso(Operacion.AdministrarInsumosProveedores);
+            return _inventarioDatos.ObtenerCategoriasInsumo();
+        }
+
+        public UsoInsumo ObtenerUsoInsumo(int idInsumo)
+        {
+            ExigirPermiso(Operacion.AdministrarInsumosProveedores);
+            return _inventarioDatos.ObtenerUsoInsumo(idInsumo);
+        }
+
+        /// <summary>
+        /// Da de alta (IdInsumo = 0) o actualiza un insumo: nombre, categoría, unidad y stock máximo.
+        /// Valida nombre único (sin distinguir mayúsculas ni espacios) y stock máximo mayor a cero con
+        /// 3 decimales (RNF-03). Reglas de unidad al editar:
+        ///   • con lotes, mermas o consumos → no se puede cambiar (reinterpretaría esas cantidades);
+        ///   • solo con líneas de receta → solo a otra unidad del mismo tipo (kg ↔ g, L ↔ ml), que las recetas convierten;
+        ///   • sin historial → cualquier unidad.
+        /// El stock mínimo ya no se captura: al dar de alta se guarda el valor por defecto de la tabla.
+        /// Si el nombre coincide con un insumo DESACTIVADO, devuelve su id para ofrecer reactivarlo.
+        /// </summary>
+        public (bool Exito, string Mensaje, int IdInsumo, int? IdInactivoMismoNombre) GuardarInsumo(Insumo datos)
+        {
+            var permiso = Permisos.Verificar(Operacion.AdministrarInsumosProveedores);
+            if (!permiso.Exito)
+                return (false, permiso.Mensaje, 0, null);
+
+            if (datos == null)
+                return (false, "No se recibió información del insumo.", 0, null);
+
+            string nombre = NormalizarNombreInsumo(datos.Nombre);
+            string categoria = NormalizarNombreInsumo(datos.Categoria);
+            if (categoria.Length == 0) categoria = "General";
+
+            if (nombre.Length == 0)
+                return (false, "El nombre del insumo es obligatorio.", 0, null);
+            if (nombre.Length > 100)
+                return (false, "El nombre del insumo no puede pasar de 100 caracteres.", 0, null);
+            if (categoria.Length > 60)
+                return (false, "La categoría no puede pasar de 60 caracteres.", 0, null);
+            if (datos.IdUnidad <= 0)
+                return (false, "Selecciona una unidad de medida.", 0, null);
+
+            // RNF-03: sin negativos ni cero
+            if (datos.StockMaximo <= 0)
+                return (false, "El stock máximo debe ser mayor a 0 (no se aceptan valores negativos ni cero).", 0, null);
+            if (Redondeo.ExcedeDecimales(datos.StockMaximo, Redondeo.DecimalesCantidad))
+                return (false, "El stock máximo admite como máximo 3 decimales.", 0, null);
+            if (datos.StockMaximo > StockLimiteBd)
+                return (false, "El stock máximo es demasiado grande.", 0, null);
+
+            try
+            {
+                var unidades = _inventarioDatos.ObtenerUnidadesMedida();
+                var unidadNueva = unidades.FirstOrDefault(u => u.IdUnidad == datos.IdUnidad);
+                if (unidadNueva == null)
+                    return (false, "La unidad de medida seleccionada no existe.", 0, null);
+
+                var duplicado = _inventarioDatos.BuscarInsumoPorNombre(nombre, datos.IdInsumo);
+                if (duplicado.HasValue)
+                {
+                    var d = duplicado.Value;
+                    return d.Activo
+                        ? (false, $"Ya existe un insumo llamado \"{d.Nombre}\". Usa otro nombre o edita el existente.", 0, null)
+                        : (false, $"Ya existe un insumo DESACTIVADO llamado \"{d.Nombre}\".", 0, d.IdInsumo);
+                }
+
+                var insumo = new Insumo
+                {
+                    IdInsumo = datos.IdInsumo,
+                    Nombre = nombre,
+                    Categoria = categoria,
+                    IdUnidad = datos.IdUnidad,
+                    StockMaximo = datos.StockMaximo
+                    // StockMinimo: el valor por defecto de la entidad/tabla (1.000); no se captura
+                };
+
+                if (datos.IdInsumo == 0)
+                {
+                    int id = _inventarioDatos.InsertarInsumo(insumo);
+                    return (true, $"Insumo \"{nombre}\" registrado. Ya puedes darle entrada con una recepción de mercancía.", id, null);
+                }
+
+                var actual = _inventarioDatos.ObtenerInsumoPorId(datos.IdInsumo);
+                if (actual == null)
+                    return (false, "El insumo ya no existe en la base de datos.", 0, null);
+
+                if (actual.IdUnidad != datos.IdUnidad)
+                {
+                    var uso = _inventarioDatos.ObtenerUsoInsumo(datos.IdInsumo);
+                    if (uso.TieneMovimientos)
+                        return (false, "No se puede cambiar la unidad de medida: el insumo ya tiene lotes, mermas o consumos " +
+                                       "registrados en su unidad actual.", 0, null);
+
+                    var unidadActual = unidades.FirstOrDefault(u => u.IdUnidad == actual.IdUnidad);
+                    if (uso.LineasReceta > 0 && unidadActual != null &&
+                        !string.Equals(unidadActual.Tipo, unidadNueva.Tipo, StringComparison.OrdinalIgnoreCase))
+                        return (false, $"El insumo se usa en recetas, así que solo puede cambiar a otra unidad de tipo " +
+                                       $"{unidadActual.Tipo} (las recetas se convierten con 1 kg = 1 000 g y 1 L = 1 000 ml).", 0, null);
+                }
+
+                _inventarioDatos.ActualizarInsumo(insumo);
+                return (true, $"Insumo \"{nombre}\" actualizado.", datos.IdInsumo, null);
+            }
+            catch (Exception ex) when (ex.Message.Contains("Duplicate entry", StringComparison.OrdinalIgnoreCase))
+            {
+                // Otro usuario lo registró al mismo tiempo: el índice UNIQUE de MySQL lo detuvo
+                return (false, $"Ya existe un insumo llamado \"{nombre}\".", 0, null);
+            }
+            catch (Exception ex)
+            {
+                return (false, $"No se pudo guardar el insumo en MySQL:\n{ex.Message}", 0, null);
+            }
+        }
+
+        /// <summary>
+        /// Desactiva un insumo (RF-04): deja de aparecer en inventario, recepción, recetas y mermas.
+        /// Se rechaza si aún tiene existencia o si la receta vigente de un producto activo lo usa.
+        /// </summary>
+        public (bool Exito, string Mensaje) DesactivarInsumo(int idInsumo)
         {
             var permiso = Permisos.Verificar(Operacion.AdministrarInsumosProveedores);
             if (!permiso.Exito)
                 return permiso;
 
-            if (string.IsNullOrWhiteSpace(nombre))
-                return (false, "El nombre del insumo es obligatorio.");
-
-            if (idUnidad <= 0)
-                return (false, "Selecciona una unidad de medida.");
-
-            if (stockMaximo <= 0)
-                return (false, "El stock máximo debe ser mayor a 0.");
-
-            if (Redondeo.ExcedeDecimales(stockMaximo, Redondeo.DecimalesCantidad) ||
-                Redondeo.ExcedeDecimales(stockMinimo, Redondeo.DecimalesCantidad))
-                return (false, "El stock máximo y mínimo admiten como máximo 3 decimales.");
+            if (idInsumo <= 0)
+                return (false, "Selecciona un insumo válido.");
 
             try
             {
-                _inventarioDatos.InsertarInsumo(new Insumo
-                {
-                    Nombre = nombre.Trim(),
-                    Categoria = string.IsNullOrWhiteSpace(categoria) ? "General" : categoria.Trim(),
-                    IdUnidad = idUnidad,
-                    StockMinimo = stockMinimo > 0 ? stockMinimo : 1.000m,
-                    StockMaximo = stockMaximo
-                });
-                return (true, $"Insumo '{nombre.Trim()}' registrado en el catálogo.");
+                var bloqueo = _inventarioDatos.CambiarEstadoInsumo(idInsumo, activo: false);
+                if (bloqueo == null)
+                    return (true, "Insumo desactivado. Su historial de lotes y movimientos se conserva.");
+
+                var motivos = new List<string>();
+                if (bloqueo.Existencia > 0)
+                    motivos.Add($"• Todavía tiene existencia ({bloqueo.Existencia.ToString("0.######", CultureInfo.InvariantCulture)}). " +
+                                "Consúmela o regístrala como merma primero.");
+                if (bloqueo.ProductosConRecetaVigente.Count > 0)
+                    motivos.Add("• Lo usa la receta vigente de: " + string.Join(", ", bloqueo.ProductosConRecetaVigente) +
+                                ". Cambia esas recetas o desactiva esos productos primero.");
+
+                return (false, "No se puede desactivar el insumo:\n" + string.Join("\n", motivos));
             }
             catch (Exception ex)
             {
-                return (false, $"No se pudo registrar el insumo:\n{ex.Message}");
+                return (false, $"No se pudo desactivar el insumo en MySQL:\n{ex.Message}");
+            }
+        }
+
+        public (bool Exito, string Mensaje) ReactivarInsumo(int idInsumo)
+        {
+            var permiso = Permisos.Verificar(Operacion.AdministrarInsumosProveedores);
+            if (!permiso.Exito)
+                return permiso;
+
+            try
+            {
+                _inventarioDatos.CambiarEstadoInsumo(idInsumo, activo: true);
+                return (true, "Insumo reactivado. Vuelve a aparecer en inventario, recepción, recetas y mermas.");
+            }
+            catch (Exception ex)
+            {
+                return (false, $"No se pudo reactivar el insumo en MySQL:\n{ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Borra el insumo solo si nunca se usó (RNF-04). Si tiene historial, TieneHistorial = true
+        /// y la pantalla ofrece desactivarlo.
+        /// </summary>
+        public (bool Exito, bool TieneHistorial, string Mensaje) EliminarInsumo(int idInsumo)
+        {
+            var permiso = Permisos.Verificar(Operacion.AdministrarInsumosProveedores);
+            if (!permiso.Exito)
+                return (false, false, permiso.Mensaje);
+
+            if (idInsumo <= 0)
+                return (false, false, "Selecciona un insumo válido.");
+
+            try
+            {
+                var (existia, uso) = _inventarioDatos.EliminarInsumoSinHistorial(idInsumo);
+                if (!existia)
+                    return (false, false, "El insumo ya no existe en la base de datos.");
+
+                if (uso != null)
+                    return (false, true,
+                        $"El insumo tiene historial ({uso.Lotes} lotes, {uso.LineasReceta} líneas de receta, " +
+                        $"{uso.Mermas} mermas, {uso.ConsumosVenta} consumos por venta), así que no se puede eliminar " +
+                        "sin alterar el kardex ni las ventas (RNF-04). Usa \"Desactivar insumo\".");
+
+                return (true, false, "Insumo eliminado del catálogo.");
+            }
+            catch (Exception ex)
+            {
+                return (false, false, $"No se pudo eliminar el insumo en MySQL:\n{ex.Message}");
             }
         }
 

@@ -167,6 +167,42 @@ namespace CapaLogica
             }
         }
 
+        /// <summary>True si el producto ya se vendió alguna vez (no se puede borrar físicamente, RNF-04).</summary>
+        public bool ProductoTieneVentas(int idProducto) => idProducto > 0 && _datos.ProductoTieneVentas(idProducto);
+
+        /// <summary>
+        /// Elimina por completo un producto que nunca se ha vendido (con sus versiones de receta).
+        /// Si tiene ventas se rechaza: el historial debe conservarse (RNF-04) y hay que desactivarlo (RF-04).
+        /// </summary>
+        public (bool Exito, bool TieneVentas, string Mensaje) EliminarProducto(int idProducto)
+        {
+            var permiso = ValidarAdministrador();
+            if (!permiso.Exito)
+                return (false, false, permiso.Mensaje);
+
+            if (idProducto <= 0)
+                return (false, false, "Selecciona un producto válido.");
+
+            try
+            {
+                var r = _datos.EliminarProductoSinVentas(idProducto);
+
+                if (!r.Existia)
+                    return (false, false, "El producto ya no existe en la base de datos.");
+
+                if (r.TieneVentas)
+                    return (false, true,
+                        "Este producto tiene ventas registradas, así que no se puede eliminar sin alterar el historial (RNF-04).\n\n" +
+                        "Usa \"Desactivar producto\": dejará de aparecer en el Punto de Venta y su historial se conserva intacto.");
+
+                return (true, false, "Producto eliminado del catálogo junto con su receta.");
+            }
+            catch (Exception ex)
+            {
+                return (false, false, $"Error al eliminar el producto en MySQL:\n{ex.Message}");
+            }
+        }
+
         // =====================================================================
         // RECETAS (solo Administrador)
         // =====================================================================
@@ -185,8 +221,11 @@ namespace CapaLogica
             if (idProducto <= 0)
                 return (false, "Primero guarda el producto antes de capturar su receta.", 0);
 
-            if (ingredientes == null || ingredientes.Count == 0)
-                return (false, "La receta debe tener al menos un ingrediente.", 0);
+            if (ingredientes == null || ingredientes.Count == 0 || ingredientes.All(i => i == null))
+                return (false, "La receta no puede quedar vacía. Agrega al menos un insumo con una cantidad válida.", 0);
+
+            if (ingredientes.Any(i => i == null || i.IdInsumo <= 0 || i.IdUnidad <= 0))
+                return (false, "Hay una línea de la receta sin insumo o sin unidad válida.", 0);
 
             if (ingredientes.Any(i => i.Cantidad <= 0))
                 return (false, "Todas las cantidades de la receta deben ser mayores a cero.", 0);
@@ -229,6 +268,38 @@ namespace CapaLogica
             catch (Exception ex)
             {
                 return (false, $"Error al guardar la receta en MySQL:\n{ex.Message}", 0);
+            }
+        }
+
+        /// <summary>
+        /// Quita la receta vigente del producto. El producto queda "Sin receta" y sale del Punto de Venta.
+        /// Las versiones ya usadas en ventas solo se desactivan para no alterar el historial (RNF-04);
+        /// las que nunca se vendieron se borran.
+        /// </summary>
+        public (bool Exito, string Mensaje) EliminarReceta(int idProducto)
+        {
+            var permiso = ValidarAdministrador();
+            if (!permiso.Exito)
+                return permiso;
+
+            if (idProducto <= 0)
+                return (false, "Selecciona un producto válido.");
+
+            try
+            {
+                var r = _datos.EliminarRecetaVigente(idProducto);
+                if (!r.TeniaReceta)
+                    return (false, "Este producto no tiene una receta vigente que eliminar.");
+
+                string mensaje = "Receta eliminada. El producto quedó \"Sin receta\" y no aparecerá en el Punto de Venta hasta que le asignes una nueva.";
+                if (r.Conservadas > 0)
+                    mensaje += "\n\nLa versión usada en ventas anteriores se conservó desactivada, así que el historial de ventas no cambia (RNF-04).";
+
+                return (true, mensaje);
+            }
+            catch (Exception ex)
+            {
+                return (false, $"Error al eliminar la receta en MySQL:\n{ex.Message}");
             }
         }
 

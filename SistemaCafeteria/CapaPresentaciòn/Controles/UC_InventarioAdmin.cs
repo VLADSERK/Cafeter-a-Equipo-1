@@ -48,7 +48,14 @@ namespace CapaPresentaciòn.Controles.Admin
         private TextBox _txtBuscar = null!;
         private ComboBox _cmbFiltroSemaforo = null!;
         private CheckBox _chkLotesAgotados = null!;
-        private Button _btnNuevoLote = null!;
+        private CheckBox _chkInactivos = null!;
+        private static readonly Font FuenteMenu = new("Segoe UI", 11F);
+        private static readonly Color ColorInactivo = ColorTranslator.FromHtml("#9E9A95");
+        private Button _btnRegistrarInsumo = null!;
+
+        // Menú de la columna "Movimientos y gestión"
+        private readonly ContextMenuStrip _menuGestion = new();
+        private FilaInventario? _filaMenu;
 
         // Tabla PEPS
         private PanelRedondeado _cardTabla = null!;
@@ -57,6 +64,7 @@ namespace CapaPresentaciòn.Controles.Admin
         public UC_InventarioAdmin()
         {
             ConfigurarInterfaz();
+            Disposed += (s, e) => _menuGestion.Dispose();
 
             // Misma regla que las otras pantallas de inventario: carga al abrirse y recarga al volver
             RecargaAutomatica.AlMostrar(this, CargarDatos);
@@ -77,7 +85,8 @@ namespace CapaPresentaciòn.Controles.Admin
 
                 _config = _configNegocio.ObtenerConfiguracionActual();
                 // Insumos por urgencia (Blanco, Rojo, Amarillo, Verde) y sus lotes en orden PEPS
-                _resumenes.AddRange(_invNegocio.ObtenerResumenInventarioCompleto(_chkLotesAgotados.Checked));
+                _resumenes.AddRange(_invNegocio.ObtenerResumenInventarioCompleto(
+                    _chkLotesAgotados.Checked, incluirInactivos: _chkInactivos.Checked));
             }
             catch (Exception ex)
             {
@@ -135,7 +144,7 @@ namespace CapaPresentaciòn.Controles.Admin
 
             _lblSubtitulo = new Label
             {
-                Text = "Insumos con semáforo y % de abasto; sus lotes en orden PEPS (recepción más antigua primero) con el historial de movimientos de cada lote.",
+                Text = "Insumos con semáforo y % de abasto; sus lotes en orden PEPS. En «Movimientos y gestión» consultas el historial y editas, registras entradas o desactivas cada insumo.",
                 Font = new Font("Segoe UI", 9.5F, FontStyle.Regular),
                 ForeColor = TemaCafeteria.TextoSecundario,
                 Location = new Point(34, 65),
@@ -179,6 +188,18 @@ namespace CapaPresentaciòn.Controles.Admin
             };
             _chkLotesAgotados.CheckedChanged += (s, e) => CargarDatos();
 
+            // Solo Administrador: muestra también los insumos desactivados (para consultarlos o reactivarlos)
+            _chkInactivos = new CheckBox
+            {
+                Text = "Incluir insumos desactivados",
+                Font = new Font("Segoe UI", 9.5F),
+                ForeColor = TemaCafeteria.TextoOscuro,
+                Location = new Point(_chkLotesAgotados.Right + 16, 10),
+                AutoSize = true,
+                Cursor = Cursors.Hand
+            };
+            _chkInactivos.CheckedChanged += (s, e) => CargarDatos();
+
             var pnlBuscar = new Panel
             {
                 Name = "pnlBuscar",
@@ -209,9 +230,9 @@ namespace CapaPresentaciòn.Controles.Admin
             _txtBuscar.TextChanged += (s, e) => FiltrarTabla();
             pnlBuscar.Controls.AddRange(new Control[] { lblLupa, _txtBuscar });
 
-            _btnNuevoLote = new Button
+            _btnRegistrarInsumo = new Button
             {
-                Text = "+ Registrar Lote",
+                Text = "+ Registrar insumo",
                 Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
                 ForeColor = Color.White,
                 BackColor = TemaCafeteria.CafePrimario,
@@ -219,10 +240,10 @@ namespace CapaPresentaciòn.Controles.Admin
                 Size = new Size(165, 38),
                 Cursor = Cursors.Hand
             };
-            _btnNuevoLote.FlatAppearance.BorderSize = 0;
-            _btnNuevoLote.Click += BtnNuevoLote_Click;
+            _btnRegistrarInsumo.FlatAppearance.BorderSize = 0;
+            _btnRegistrarInsumo.Click += BtnRegistrarInsumo_Click;
 
-            _pnlToolbar.Controls.AddRange(new Control[] { _cmbFiltroSemaforo, _chkLotesAgotados, pnlBuscar, _btnNuevoLote });
+            _pnlToolbar.Controls.AddRange(new Control[] { _cmbFiltroSemaforo, _chkLotesAgotados, _chkInactivos, pnlBuscar, _btnRegistrarInsumo });
 
             // 4. Tarjeta con la tabla PEPS
             _cardTabla = new PanelRedondeado
@@ -302,7 +323,8 @@ namespace CapaPresentaciòn.Controles.Admin
         {
             foreach (var (nivel, tarjeta) in _tarjetas)
             {
-                int n = _resumenes.Count(r => r.Semaforo == nivel);
+                // Las tarjetas cuentan solo insumos activos (los desactivados no requieren reabasto)
+                int n = _resumenes.Count(r => r.Semaforo == nivel && r.Insumo.Estado);
                 tarjeta.Conteo.Text = $"{n} {(n == 1 ? "insumo" : "insumos")}";
 
                 string rango = nivel switch
@@ -372,7 +394,7 @@ namespace CapaPresentaciòn.Controles.Admin
             var colHistorial = new DataGridViewLinkColumn
             {
                 Name = "colHistorial",
-                HeaderText = "Historial de movimientos",
+                HeaderText = "Movimientos y gestión",
                 LinkColor = TemaCafeteria.CafePrimario,
                 ActiveLinkColor = TemaCafeteria.TextoOscuro,
                 TrackVisitedState = false,
@@ -399,8 +421,9 @@ namespace CapaPresentaciòn.Controles.Admin
             _dgvInventario.CellContentClick += (s, e) =>
             {
                 if (e.RowIndex >= 0 && e.ColumnIndex == _dgvInventario.Columns["colHistorial"]!.Index)
-                    AbrirKardex(e.RowIndex);
+                    MostrarMenuGestion(e.RowIndex, e.ColumnIndex);
             };
+            ConstruirMenuGestion();
             _dgvInventario.CellDoubleClick += (s, e) =>
             {
                 if (e.RowIndex >= 0) AbrirKardex(e.RowIndex);
@@ -474,23 +497,37 @@ namespace CapaPresentaciòn.Controles.Admin
                     ? "Sin lotes con existencia"
                     : fila.OrdenPeps > 0 ? $"{fila.OrdenPeps}. {lote.CodigoLote}" : $"{lote.CodigoLote} (agotado)";
 
+                bool inactivo = !ins.Estado;
+                string aviso = inactivo ? "Insumo desactivado" : (res.AvisoReabastecimiento ?? "—");
+
                 int idx = _dgvInventario.Rows.Add(
-                    primeraDelInsumo ? ins.Nombre : "",
+                    primeraDelInsumo ? (inactivo ? $"{ins.Nombre} (desactivado)" : ins.Nombre) : "",
                     primeraDelInsumo ? $"{Cant(ins.StockActualTotal)} {u}" : "",
                     primeraDelInsumo ? $"{res.PorcentajeStock.ToString("0.0", Mx)} %" : "",
                     primeraDelInsumo ? res.EtiquetaEstado : "",
-                    primeraDelInsumo ? (res.AvisoReabastecimiento ?? "—") : "",
+                    primeraDelInsumo ? aviso : "",
                     textoLote,
                     lote?.FechaRecepcion.ToString("dd/MM/yyyy HH:mm", Mx) ?? "—",
                     lote == null ? "—" : $"{Cant(lote.CantidadInicial)} {u}",
                     lote == null ? "—" : $"{Cant(lote.CantidadDisponible)} {u}",
                     lote?.NombreProveedor ?? "—",
-                    lote == null ? "" : "Ver historial");
+                    "Gestionar ▾");
 
                 var row = _dgvInventario.Rows[idx];
                 row.Tag = fila;
 
-                if (primeraDelInsumo)
+                if (inactivo)
+                {
+                    // Estado claramente distinto: texto gris en toda la fila y aviso "Insumo desactivado"
+                    row.DefaultCellStyle.ForeColor = ColorInactivo;
+                    row.DefaultCellStyle.BackColor = ColorTranslator.FromHtml("#FAF8F6");
+                    if (primeraDelInsumo)
+                    {
+                        row.Cells["colInsumo"].Style.Font = TablaInventario.FuenteInsumo;
+                        row.Cells["colReabasto"].Style.Font = TablaInventario.FuenteAviso;
+                    }
+                }
+                else if (primeraDelInsumo)
                 {
                     row.Cells["colInsumo"].Style.Font = TablaInventario.FuenteInsumo;
                     var celdaAviso = row.Cells["colReabasto"];
@@ -536,11 +573,124 @@ namespace CapaPresentaciòn.Controles.Admin
 
         private static string Cant(decimal valor) => FormatoInventario.Numero(valor);
 
+        // =====================================================================
+        // MOVIMIENTOS Y GESTIÓN DE INSUMOS
+        // =====================================================================
+
+        private IWin32Window Dueno => FindForm() ?? (IWin32Window)this;
+
+        /// <summary>"+ Registrar insumo": alta de un insumo nuevo (o reactivación si el nombre es de uno desactivado).</summary>
+        private void BtnRegistrarInsumo_Click(object? sender, EventArgs e)
+        {
+            var permiso = Permisos.Verificar(Operacion.AdministrarInsumosProveedores);
+            if (!permiso.Exito)
+            {
+                MessageBox.Show(permiso.Mensaje, "Acceso denegado", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (FrmGestionInsumo.Mostrar(Dueno))
+                CargarDatos();
+        }
+
         /// <summary>
-        /// RF-01: abre la misma pantalla de recepción de mercancía que usa el cajero, en una ventana
-        /// modal. Al registrar un lote se recarga el inventario para verlo de inmediato.
+        /// Menú de "Gestionar ▾": fuente de 11 pt, renglones altos (padding vertical 9 px), ancho mínimo
+        /// de 380 px y separadores con aire, para que sea cómodo de leer y de pulsar.
         /// </summary>
-        private void BtnNuevoLote_Click(object? sender, EventArgs e)
+        private void ConstruirMenuGestion()
+        {
+            _menuGestion.Font = FuenteMenu;
+            _menuGestion.ShowImageMargin = false;
+            _menuGestion.Padding = new Padding(6, 8, 6, 8);
+            _menuGestion.MinimumSize = new Size(380, 0);
+
+            ToolStripMenuItem Opcion(string nombre, string texto, Action accion, Color? color = null)
+            {
+                var item = new ToolStripMenuItem(texto, null, (s, e) => { if (_filaMenu != null) accion(); })
+                {
+                    Name = nombre,
+                    Padding = new Padding(10, 9, 18, 9),
+                    Margin = new Padding(0, 1, 0, 1)
+                };
+                if (color.HasValue) item.ForeColor = color.Value;
+                return item;
+            }
+
+            ToolStripSeparator Separador() => new() { Margin = new Padding(0, 6, 0, 6) };
+
+            _menuGestion.Items.Add(Opcion("mnuLote", "Historial del lote",
+                () => { if (_filaMenu!.Lote is { } lote) FrmKardexLote.Mostrar(Dueno, lote); }));
+            _menuGestion.Items.Add(Opcion("mnuMovimientos", "Movimientos del insumo (todos los lotes)",
+                () => FrmMovimientosInsumo.Mostrar(Dueno, _filaMenu!.Resumen.Insumo, _filaMenu.Resumen.Insumo.StockActualTotal)));
+            _menuGestion.Items.Add(Separador());
+            _menuGestion.Items.Add(Opcion("mnuEntrada", "Registrar entrada de mercancía (lote)…",
+                () => AbrirRecepcion(_filaMenu!.Resumen.Insumo.IdInsumo)));
+            _menuGestion.Items.Add(Opcion("mnuEditar", "Editar insumo…", () =>
+            {
+                if (FrmGestionInsumo.Mostrar(Dueno, _filaMenu!.Resumen.Insumo.IdInsumo))
+                    CargarDatos();
+            }));
+            _menuGestion.Items.Add(Separador());
+            _menuGestion.Items.Add(Opcion("mnuEstado", "Desactivar insumo…", () =>
+            {
+                var insumo = _filaMenu!.Resumen.Insumo;
+                if (insumo.Estado) DesactivarInsumo(insumo);
+                else ReactivarInsumo(insumo);
+            }));
+            _menuGestion.Items.Add(Opcion("mnuEliminar", "Eliminar insumo…",
+                () => EliminarInsumo(_filaMenu!.Resumen.Insumo), ColorTranslator.FromHtml("#C62828")));
+        }
+
+        private void MostrarMenuGestion(int rowIndex, int columnIndex)
+        {
+            if (_dgvInventario.Rows[rowIndex].Tag is not FilaInventario fila)
+                return;
+
+            _filaMenu = fila;
+            bool activo = fila.Resumen.Insumo.Estado;
+
+            if (_menuGestion.Items["mnuLote"] is ToolStripMenuItem mnuLote)
+            {
+                mnuLote.Enabled = fila.Lote != null;
+                mnuLote.Text = fila.Lote != null ? $"Historial del lote {fila.Lote.CodigoLote}" : "Historial del lote (sin lotes)";
+            }
+
+            // Un insumo desactivado no aparece en la recepción: primero hay que reactivarlo
+            if (_menuGestion.Items["mnuEntrada"] is ToolStripMenuItem mnuEntrada)
+            {
+                mnuEntrada.Enabled = activo;
+                mnuEntrada.Text = activo
+                    ? "Registrar entrada de mercancía (lote)…"
+                    : "Registrar entrada (reactiva el insumo primero)";
+            }
+
+            if (_menuGestion.Items["mnuEstado"] is ToolStripMenuItem mnuEstado)
+                mnuEstado.Text = activo ? "Desactivar insumo…" : "Reactivar insumo…";
+
+            var celda = _dgvInventario.GetCellDisplayRectangle(columnIndex, rowIndex, false);
+            _menuGestion.Show(_dgvInventario, new Point(celda.Left, celda.Bottom));
+        }
+
+        private void ReactivarInsumo(Insumo insumo)
+        {
+            var confirmar = MessageBox.Show(Dueno,
+                $"¿Reactivar \"{insumo.Nombre}\"?\n\nVolverá a aparecer en inventario, recepción, recetas y mermas.",
+                "Reactivar insumo", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+            if (confirmar != DialogResult.Yes)
+                return;
+
+            var r = _invNegocio.ReactivarInsumo(insumo.IdInsumo);
+            MessageBox.Show(Dueno, r.Mensaje, r.Exito ? "Insumo reactivado" : "No se pudo reactivar",
+                MessageBoxButtons.OK, r.Exito ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            if (r.Exito)
+                CargarDatos();
+        }
+
+        /// <summary>
+        /// RF-01: abre la misma recepción de mercancía que usa el cajero, en una ventana modal, con el
+        /// insumo ya elegido (el proveedor se elige en la recepción). Al registrar un lote se recarga el inventario.
+        /// </summary>
+        private void AbrirRecepcion(int idInsumo)
         {
             var permiso = Permisos.Verificar(Operacion.RegistrarRecepcion);
             if (!permiso.Exito)
@@ -552,7 +702,7 @@ namespace CapaPresentaciòn.Controles.Admin
             bool huboCambios = false;
             using var ventana = new Form
             {
-                Text = "Registrar lote · Recepción de mercancía",
+                Text = "Registrar entrada · Recepción de mercancía",
                 StartPosition = FormStartPosition.CenterParent,
                 Size = new Size(1240, 800),
                 MinimumSize = new Size(1000, 700),
@@ -564,13 +714,91 @@ namespace CapaPresentaciòn.Controles.Admin
             var recepcion = new UC_RecepcionMercancia
             {
                 Dock = DockStyle.Fill,
-                Ruta = "ADMINISTRACIÓN / INVENTARIO / REGISTRAR LOTE"
+                Ruta = "ADMINISTRACIÓN / INVENTARIO / REGISTRAR ENTRADA"
             };
+            recepcion.Preseleccionar(idInsumo);
             recepcion.RecepcionRegistrada += (s, ev) => huboCambios = true;
             ventana.Controls.Add(recepcion);
             ventana.ShowDialog(FindForm());
 
             if (huboCambios)
+                CargarDatos();
+        }
+
+        private void DesactivarInsumo(Insumo insumo)
+        {
+            var confirmar = MessageBox.Show(Dueno,
+                $"¿Desactivar \"{insumo.Nombre}\"?\n\n" +
+                "• Dejará de aparecer en inventario, recepción, recetas y mermas.\n" +
+                "• Sus lotes, kardex y ventas anteriores se conservan.\n" +
+                "• Si después registras un insumo con el mismo nombre, se te ofrecerá reactivarlo.",
+                "Desactivar insumo", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+            if (confirmar != DialogResult.Yes)
+                return;
+
+            var r = _invNegocio.DesactivarInsumo(insumo.IdInsumo);
+            MessageBox.Show(Dueno, r.Mensaje, r.Exito ? "Insumo desactivado" : "No se puede desactivar",
+                MessageBoxButtons.OK, r.Exito ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            if (r.Exito)
+                CargarDatos();
+        }
+
+        private void EliminarInsumo(Insumo insumo)
+        {
+            UsoInsumo uso;
+            try
+            {
+                uso = _invNegocio.ObtenerUsoInsumo(insumo.IdInsumo);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(Dueno, $"No se pudo consultar el historial del insumo:\n{ex.Message}", "Eliminar insumo",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            if (uso.TieneHistorial)
+            {
+                OfrecerDesactivar(insumo, uso);
+                return;
+            }
+
+            var confirmar = MessageBox.Show(Dueno,
+                $"¿Eliminar definitivamente \"{insumo.Nombre}\"?\n\n" +
+                "No tiene lotes, recetas, mermas ni consumos, así que ningún historial se ve afectado.\n" +
+                "Esta acción no se puede deshacer.",
+                "Eliminar insumo", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if (confirmar != DialogResult.Yes)
+                return;
+
+            var r = _invNegocio.EliminarInsumo(insumo.IdInsumo);
+            if (r.TieneHistorial)
+            {
+                // Se usó entre la consulta y la confirmación: la capa de datos lo detectó y no borró nada
+                OfrecerDesactivar(insumo, _invNegocio.ObtenerUsoInsumo(insumo.IdInsumo));
+                return;
+            }
+
+            MessageBox.Show(Dueno, r.Mensaje, r.Exito ? "Insumo eliminado" : "No se pudo eliminar",
+                MessageBoxButtons.OK, r.Exito ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            if (r.Exito)
+                CargarDatos();
+        }
+
+        private void OfrecerDesactivar(Insumo insumo, UsoInsumo uso)
+        {
+            var respuesta = MessageBox.Show(Dueno,
+                $"\"{insumo.Nombre}\" no se puede eliminar porque tiene historial: {uso.Lotes} lotes, " +
+                $"{uso.LineasReceta} líneas de receta, {uso.Mermas} mermas y {uso.ConsumosVenta} consumos por venta.\n\n" +
+                "Borrarlo alteraría el kardex y las ventas (RNF-04). ¿Quieres desactivarlo en su lugar?",
+                "No se puede eliminar", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if (respuesta != DialogResult.Yes)
+                return;
+
+            var r = _invNegocio.DesactivarInsumo(insumo.IdInsumo);
+            MessageBox.Show(Dueno, r.Mensaje, r.Exito ? "Insumo desactivado" : "No se puede desactivar",
+                MessageBoxButtons.OK, r.Exito ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            if (r.Exito)
                 CargarDatos();
         }
 
@@ -599,11 +827,16 @@ namespace CapaPresentaciòn.Controles.Admin
             // 2. Barra de filtros y búsqueda
             int topToolbar = yKpi + altoKpi + 14;
             _pnlToolbar.Bounds = new Rectangle(margenX, topToolbar, anchoUtil, 46);
-            _btnNuevoLote.Location = new Point(anchoUtil - _btnNuevoLote.Width, 4);
+            _btnRegistrarInsumo.Location = new Point(anchoUtil - _btnRegistrarInsumo.Width, 4);
 
+            // Las casillas se colocan según su ancho real; el buscador ocupa el espacio que queda (180–310 px)
+            _chkInactivos.Location = new Point(_chkLotesAgotados.Left + _chkLotesAgotados.PreferredSize.Width + 16, 10);
             if (_pnlToolbar.Controls["pnlBuscar"] is Panel pnlB)
             {
-                pnlB.Location = new Point(_btnNuevoLote.Left - pnlB.Width - 14, 4);
+                int libre = _btnRegistrarInsumo.Left - 14 - (_chkInactivos.Left + _chkInactivos.PreferredSize.Width + 14);
+                pnlB.Width = Math.Clamp(libre, 180, 310);
+                _txtBuscar.Width = pnlB.Width - 46;
+                pnlB.Location = new Point(_btnRegistrarInsumo.Left - pnlB.Width - 14, 4);
             }
 
             // 3. Tabla PEPS

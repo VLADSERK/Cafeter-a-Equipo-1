@@ -89,6 +89,10 @@ namespace CapaDatos
 
                     // Explosión de la receta
                     var ingredientes = ObtenerIngredientes(conn, tx, producto.IdVersionReceta);
+                    if (ingredientes.Count == 0)
+                        throw new InvalidOperationException(
+                            $"El producto \"{producto.Nombre}\" tiene una receta sin insumos y no se puede vender.");
+
                     foreach (var ing in ingredientes)
                     {
                         // RNF-01: 6 decimales para que 12.5 g → 0.0125 kg o 0.4 g → 0.0004 kg no se redondeen
@@ -435,6 +439,8 @@ namespace CapaDatos
                        (SELECT vr.id_version_receta
                         FROM VersionReceta vr
                         WHERE vr.id_producto = p.id_producto AND vr.estado = TRUE
+                          AND EXISTS (SELECT 1 FROM DetalleReceta dr
+                                      WHERE dr.id_version_receta = vr.id_version_receta)
                         ORDER BY vr.numero_version DESC
                         LIMIT 1) AS id_version_activa
                 FROM Producto p

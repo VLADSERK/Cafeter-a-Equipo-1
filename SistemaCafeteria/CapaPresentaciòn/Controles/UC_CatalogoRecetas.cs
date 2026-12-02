@@ -16,6 +16,9 @@ namespace CapaPresentaciòn.Controles.Admin
     public partial class UC_CatalogoRecetas : UserControl
     {
         private const string TodasLasCategorias = "Todas las categorías";
+        private const string FiltroActivos = "Activos";
+        private const string FiltroInactivos = "Inactivos";
+        private const string FiltroTodos = "Todos";
 
         private readonly CatalogoNegocio _negocio = new();
         private readonly CultureInfo _culturaMxn = CultureInfo.GetCultureInfo("es-MX");
@@ -44,6 +47,7 @@ namespace CapaPresentaciòn.Controles.Admin
         private PanelRedondeado _cardCatalogo = null!;
         private TextBox _txtBuscarProd = null!;
         private ComboBox _cmbFiltroCat = null!;
+        private ComboBox _cmbFiltroEstado = null!;
         private Button _btnNuevoProducto = null!;
         private DataGridView _dgvProductos = null!;
 
@@ -54,8 +58,10 @@ namespace CapaPresentaciòn.Controles.Admin
         private ComboBox _cmbCategoriaProd = null!;
         private TextBox _txtPrecioProd = null!;
         private TextBox _txtCodigoBarras = null!;
-        private CheckBox _chkDisponible = null!;
+        private Label _lblEstadoProd = null!;
         private Button _btnGuardarProducto = null!;
+        private Button _btnEstadoProducto = null!;
+        private Button _btnEliminarProducto = null!;
 
         // Sección inferior derecha: Tabla de receta e insumos
         private ComboBox _cmbNuevoInsumo = null!;
@@ -64,7 +70,7 @@ namespace CapaPresentaciòn.Controles.Admin
         private Button _btnAgregarInsumo = null!;
         private DataGridView _dgvReceta = null!;
         private Label _lblCostoRecetaVal = null!;
-        private Label _lblMargenVal = null!;
+        private Button _btnEliminarReceta = null!;
 
         public UC_CatalogoRecetas()
         {
@@ -107,7 +113,9 @@ namespace CapaPresentaciòn.Controles.Admin
 
             LlenarCombos();
 
-            int? id = idSeleccionar ?? _productoSeleccionado?.IdProducto ?? _productos.FirstOrDefault()?.IdProducto;
+            int? id = idSeleccionar
+                      ?? _productoSeleccionado?.IdProducto
+                      ?? (_productos.FirstOrDefault(PasaFiltroEstado) ?? _productos.FirstOrDefault())?.IdProducto;
             if (id.HasValue)
                 CargarProductoEnFicha(id.Value);
             else
@@ -283,6 +291,20 @@ namespace CapaPresentaciòn.Controles.Admin
             _cmbFiltroCat.SelectedIndex = 0;
             _cmbFiltroCat.SelectedIndexChanged += (s, e) => FiltrarProductos();
 
+            // Filtro rápido por estado (RF-04): los inactivos no estorban en la operación diaria,
+            // pero se pueden consultar o reactivar eligiendo "Inactivos" o "Todos".
+            _cmbFiltroEstado = new ComboBox
+            {
+                Font = new Font("Segoe UI", 9.5F),
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Location = new Point(20, 102),
+                Width = 120,
+                Height = 32
+            };
+            _cmbFiltroEstado.Items.AddRange(new object[] { FiltroActivos, FiltroInactivos, FiltroTodos });
+            _cmbFiltroEstado.SelectedIndex = 0;
+            _cmbFiltroEstado.SelectedIndexChanged += (s, e) => FiltrarProductos();
+
             _dgvProductos = new DataGridView
             {
                 BackgroundColor = Color.White,
@@ -351,7 +373,7 @@ namespace CapaPresentaciòn.Controles.Admin
                 CargarProductoEnFicha(id);
             };
 
-            _cardCatalogo.Controls.AddRange(new Control[] { lblTitCat, lblSubPrecios, _btnNuevoProducto, _txtBuscarProd, _cmbFiltroCat, _dgvProductos });
+            _cardCatalogo.Controls.AddRange(new Control[] { lblTitCat, lblSubPrecios, _btnNuevoProducto, _txtBuscarProd, _cmbFiltroCat, _cmbFiltroEstado, _dgvProductos });
         }
 
         private void ConstruirPanelDetalleDerecho()
@@ -391,16 +413,15 @@ namespace CapaPresentaciòn.Controles.Admin
 
             Label lblPrec = new Label { Text = "Precio ($)", Font = new Font("Segoe UI", 8.5F, FontStyle.Bold), ForeColor = TemaCafeteria.TextoSecundario, Location = new Point(322, 74), AutoSize = true };
             _txtPrecioProd = new TextBox { Font = new Font("Segoe UI", 10F, FontStyle.Bold), Location = new Point(322, 94), Width = 82 };
-            _txtPrecioProd.TextChanged += (s, e) => RefrescarTablaReceta();
 
-            _chkDisponible = new CheckBox
+            // Indicador de estado (solo lectura). El cambio se hace al instante con "Desactivar/Activar producto".
+            _lblEstadoProd = new Label
             {
-                Text = "Activo",
+                Text = "● Activo",
                 Font = new Font("Segoe UI", 9F, FontStyle.Bold),
                 ForeColor = TemaCafeteria.SemaforoVerde,
-                Location = new Point(414, 97),
-                AutoSize = true,
-                Checked = true
+                Location = new Point(412, 99),
+                AutoSize = true
             };
 
             _btnGuardarProducto = new Button
@@ -416,6 +437,39 @@ namespace CapaPresentaciòn.Controles.Admin
             };
             _btnGuardarProducto.FlatAppearance.BorderSize = 0;
             _btnGuardarProducto.Click += BtnGuardarProducto_Click;
+
+            // Gestión del producto (RF-04 / RNF-04): acciones inmediatas sobre el producto guardado
+            _btnEstadoProducto = new Button
+            {
+                Text = "Desactivar producto",
+                Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
+                ForeColor = TemaCafeteria.TextoOscuro,
+                BackColor = Color.White,
+                FlatStyle = FlatStyle.Flat,
+                Size = new Size(150, 28),
+                Location = new Point(156, 126),
+                Cursor = Cursors.Hand,
+                Enabled = false
+            };
+            _btnEstadoProducto.FlatAppearance.BorderColor = TemaCafeteria.BordeSuave;
+            _btnEstadoProducto.Click += BtnEstadoProducto_Click;
+
+            _btnEliminarProducto = new Button
+            {
+                Text = "Eliminar producto",
+                Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
+                ForeColor = ColorTranslator.FromHtml("#C62828"),
+                BackColor = Color.White,
+                FlatStyle = FlatStyle.Flat,
+                Size = new Size(140, 28),
+                Location = new Point(314, 126),
+                Cursor = Cursors.Hand,
+                Enabled = false
+            };
+            _btnEliminarProducto.FlatAppearance.BorderColor = ColorTranslator.FromHtml("#C62828");
+            _btnEliminarProducto.Click += BtnEliminarProducto_Click;
+            new ToolTip().SetToolTip(_btnEliminarProducto,
+                "Solo para productos que nunca se han vendido. Si tiene ventas, desactívalo (RNF-04).");
 
             Panel sep = new Panel { Name = "sepReceta", Location = new Point(24, 162), Height = 1, BackColor = TemaCafeteria.BordeSuave };
 
@@ -533,21 +587,31 @@ namespace CapaPresentaciòn.Controles.Admin
                 AutoSize = true
             };
 
-            _lblMargenVal = new Label
+            _btnEliminarReceta = new Button
             {
-                Text = "Utilidad bruta: $0.00 (0%)",
-                Font = new Font("Segoe UI", 10.5F, FontStyle.Bold),
-                ForeColor = TemaCafeteria.SemaforoVerde,
-                AutoSize = true
+                Text = "Eliminar receta",
+                Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                ForeColor = ColorTranslator.FromHtml("#C62828"),
+                BackColor = Color.White,
+                FlatStyle = FlatStyle.Flat,
+                Size = new Size(140, 30),
+                Cursor = Cursors.Hand,
+                Enabled = false
             };
+            _btnEliminarReceta.FlatAppearance.BorderColor = ColorTranslator.FromHtml("#C62828");
+            _btnEliminarReceta.FlatAppearance.BorderSize = 1;
+            _btnEliminarReceta.Click += BtnEliminarReceta_Click;
+            new ToolTip().SetToolTip(_btnEliminarReceta,
+                "Quita la receta vigente del producto. Las ventas anteriores conservan su receta (RNF-04).");
 
             _cardDetalle.Controls.AddRange(new Control[]
             {
                 _picProducto, lblNom, _txtNombreProd, lblCod, _txtCodigoBarras,
-                lblCat, _cmbCategoriaProd, lblPrec, _txtPrecioProd, _chkDisponible, _btnGuardarProducto,
+                lblCat, _cmbCategoriaProd, lblPrec, _txtPrecioProd, _lblEstadoProd, _btnGuardarProducto,
+                _btnEstadoProducto, _btnEliminarProducto,
                 sep, lblRecetaTit,
                 _cmbNuevoInsumo, _txtCantidadInsumo, _cmbUnidadInsumo, _btnAgregarInsumo,
-                _dgvReceta, _lblCostoRecetaVal, _lblMargenVal
+                _dgvReceta, _lblCostoRecetaVal, _btnEliminarReceta
             });
         }
 
@@ -569,6 +633,9 @@ namespace CapaPresentaciòn.Controles.Admin
 
             foreach (var p in _productos)
             {
+                if (!PasaFiltroEstado(p))
+                    continue;
+
                 if (cat != TodasLasCategorias && p.NombreCategoria != cat)
                     continue;
 
@@ -611,6 +678,34 @@ namespace CapaPresentaciòn.Controles.Admin
                 lbl.Text = $"Catálogo de productos ({conteo})";
         }
 
+        private bool PasaFiltroEstado(Ent.Producto p)
+        {
+            string filtro = _cmbFiltroEstado?.SelectedItem?.ToString() ?? FiltroActivos;
+            bool activo = p.Estado == "Activo";
+            return filtro switch
+            {
+                FiltroActivos => activo,
+                FiltroInactivos => !activo,
+                _ => true
+            };
+        }
+
+        /// <summary>Refleja en la ficha el estado del producto y habilita sus acciones.</summary>
+        private void MostrarEstadoProducto(Ent.Producto? prod)
+        {
+            bool guardado = prod != null;
+            bool activo = prod == null || prod.Estado == "Activo";
+
+            _lblEstadoProd.Text = !guardado ? "● Nuevo" : (activo ? "● Activo" : "● Inactivo");
+            _lblEstadoProd.ForeColor = !guardado
+                ? TemaCafeteria.TextoSecundario
+                : (activo ? TemaCafeteria.SemaforoVerde : ColorTranslator.FromHtml("#C62828"));
+
+            _btnEstadoProducto.Enabled = guardado;
+            _btnEstadoProducto.Text = activo ? "Desactivar producto" : "Activar producto";
+            _btnEliminarProducto.Enabled = guardado;
+        }
+
         // =====================================================================
         // FICHA DEL PRODUCTO
         // =====================================================================
@@ -637,7 +732,7 @@ namespace CapaPresentaciòn.Controles.Admin
             _txtCodigoBarras.Text = prod.CodigoBarras ?? string.Empty;
             _cmbCategoriaProd.SelectedItem = prod.NombreCategoria;
             _txtPrecioProd.Text = prod.Precio.ToString("0.00", CultureInfo.InvariantCulture);
-            _chkDisponible.Checked = prod.Estado == "Activo";
+            MostrarEstadoProducto(prod);
 
             _imagenEdicion = prod.ImagenRuta;
             MostrarImagen(_imagenEdicion);
@@ -653,6 +748,7 @@ namespace CapaPresentaciòn.Controles.Admin
                 })
                 .ToList();
             _recetaModificada = false;
+            _btnEliminarReceta.Enabled = prod.IdVersionRecetaActiva.HasValue;
 
             RefrescarTablaReceta();
         }
@@ -669,13 +765,14 @@ namespace CapaPresentaciòn.Controles.Admin
             _txtCodigoBarras.Text = string.Empty;
             _txtPrecioProd.Text = string.Empty;
             _cmbCategoriaProd.SelectedIndex = _cmbCategoriaProd.Items.Count > 0 ? 0 : -1;
-            _chkDisponible.Checked = true;
+            MostrarEstadoProducto(null);
 
             _imagenEdicion = null;
             MostrarImagen(null);
 
             _recetaEdicion = new List<Ent.DetalleReceta>();
             _recetaModificada = false;
+            _btnEliminarReceta.Enabled = false;
             RefrescarTablaReceta();
 
             _txtNombreProd.Focus();
@@ -770,17 +867,8 @@ namespace CapaPresentaciòn.Controles.Admin
                 );
             }
 
-            decimal precio = EntradaNumerica.LeerImporteOCero(_txtPrecioProd.Text);
-            decimal utilidad = precio - costoTotal;
-            decimal margen = precio > 0 ? (utilidad / precio) * 100m : 0m;
-
             _lblCostoRecetaVal.Text = $"Costo estimado de receta: {costoTotal.ToString("C2", _culturaMxn)}"
                                       + (faltanCostos ? " (algunos insumos sin lotes)" : string.Empty);
-            _lblMargenVal.Text = $"Utilidad bruta: {utilidad.ToString("C2", _culturaMxn)} ({margen:N1}%)";
-            _lblMargenVal.ForeColor = utilidad >= 0 ? TemaCafeteria.SemaforoVerde : ColorTranslator.FromHtml("#C62828");
-
-            if (_cardDetalle != null && _cardDetalle.Width > 0)
-                _lblMargenVal.Left = _cardDetalle.Width - _lblMargenVal.Width - 28;
         }
 
         private decimal? CalcularCostoLinea(Ent.DetalleReceta linea)
@@ -924,6 +1012,24 @@ namespace CapaPresentaciòn.Controles.Admin
             string codigo = _txtCodigoBarras.Text.Trim();
             bool esNuevo = _productoSeleccionado == null;
 
+            // Receta vacía: se valida ANTES de guardar cualquier cosa para no dejar cambios a medias.
+            if (_recetaModificada && _recetaEdicion.Count == 0)
+            {
+                if (!esNuevo && _productoSeleccionado!.IdVersionRecetaActiva.HasValue)
+                {
+                    // Tenía receta y se quitaron todos los insumos: no se guarda una versión vacía.
+                    MessageBox.Show(
+                        "La receta no puede quedar vacía. Agrega al menos un insumo con una cantidad válida.\n\n" +
+                        "Si lo que quieres es quitarle la receta a este producto, usa el botón \"Eliminar receta\" " +
+                        "(las ventas anteriores conservan su receta).",
+                        "Receta sin insumos", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                // Nunca tuvo receta: no hay nada que guardar como receta; se trata como "sin ingredientes".
+                _recetaModificada = false;
+            }
+
             var producto = new Ent.Producto
             {
                 IdProducto = _productoSeleccionado?.IdProducto ?? 0,
@@ -952,41 +1058,22 @@ namespace CapaPresentaciòn.Controles.Admin
                     $"• Producto: {nombre} — {precio.ToString("C2", _culturaMxn)}"
                 };
 
-                bool estabaActivo = esNuevo || _productoSeleccionado!.Estado == "Activo";
-                if (_chkDisponible.Checked != estabaActivo)
-                {
-                    var resEstado = _negocio.CambiarEstadoProducto(idProducto, _chkDisponible.Checked);
-                    if (!resEstado.Exito)
-                        huboAvisos = true;
-
-                    resumen.Add(resEstado.Exito
-                        ? $"• Estado: {(_chkDisponible.Checked ? "Activo" : "Inactivo")}"
-                        : $"• Estado: {resEstado.Mensaje}");
-                }
-                else
-                {
-                    resumen.Add($"• Estado: {(_chkDisponible.Checked ? "Activo" : "Inactivo")}");
-                }
+                // El estado ya no se cambia al guardar: se hace al instante con "Desactivar/Activar producto".
+                bool activo = esNuevo || _productoSeleccionado!.Estado == "Activo";
+                resumen.Add($"• Estado: {(activo ? "Activo" : "Inactivo")}");
 
                 bool recetaGuardada = false;
                 if (_recetaModificada)
                 {
-                    if (_recetaEdicion.Count == 0)
-                    {
+                    // La lista ya se validó como no vacía arriba; GuardarReceta vuelve a validarlo.
+                    var resReceta = _negocio.GuardarReceta(idProducto, _recetaEdicion);
+                    recetaGuardada = resReceta.Exito;
+                    if (!resReceta.Exito)
                         huboAvisos = true;
-                        resumen.Add("• Receta: no se guardó porque está vacía.");
-                    }
-                    else
-                    {
-                        var resReceta = _negocio.GuardarReceta(idProducto, _recetaEdicion);
-                        recetaGuardada = resReceta.Exito;
-                        if (!resReceta.Exito)
-                            huboAvisos = true;
 
-                        resumen.Add(resReceta.Exito
-                            ? $"• Receta: nueva versión guardada ({_recetaEdicion.Count} ingredientes)"
-                            : $"• Receta: {resReceta.Mensaje}");
-                    }
+                    resumen.Add(resReceta.Exito
+                        ? $"• Receta: nueva versión guardada ({_recetaEdicion.Count} ingredientes)"
+                        : $"• Receta: {resReceta.Mensaje}");
                 }
                 else if (esNuevo || _productoSeleccionado?.IdVersionRecetaActiva == null)
                 {
@@ -1030,6 +1117,214 @@ namespace CapaPresentaciòn.Controles.Admin
             }
         }
 
+        /// <summary>Desactiva o reactiva el producto al instante (RF-04).</summary>
+        private void BtnEstadoProducto_Click(object? sender, EventArgs e)
+        {
+            if (_productoSeleccionado == null)
+                return;
+
+            bool activar = _productoSeleccionado.Estado != "Activo";
+            string nombre = _productoSeleccionado.Nombre;
+
+            if (_recetaModificada
+                && MessageBox.Show("Tienes cambios de receta sin guardar que se descartarán al cambiar el estado. ¿Continuar?",
+                       "Cambios sin guardar", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                       MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                return;
+
+            if (!activar)
+            {
+                var confirmar = MessageBox.Show(
+                    $"¿Desactivar \"{nombre}\"?\n\n" +
+                    "• Dejará de aparecer en el Punto de Venta y no se podrá vender.\n" +
+                    "• Su receta y su historial de ventas se conservan; puedes reactivarlo cuando quieras " +
+                    "(filtro \"Inactivos\" o \"Todos\").",
+                    "Desactivar producto", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+                if (confirmar != DialogResult.Yes)
+                    return;
+            }
+
+            CambiarEstado(_productoSeleccionado.IdProducto, activar, mostrarMensaje: true);
+        }
+
+        private bool CambiarEstado(int idProducto, bool activar, bool mostrarMensaje)
+        {
+            try
+            {
+                Cursor = Cursors.WaitCursor;
+                var res = _negocio.CambiarEstadoProducto(idProducto, activar);
+
+                _productos = _negocio.ObtenerProductos(soloActivos: false);
+                CargarProductoEnFicha(idProducto);
+                FiltrarProductos();
+
+                if (mostrarMensaje || !res.Exito)
+                {
+                    string extra = res.Exito && !activar
+                        ? "\n\nPara verlo de nuevo en la lista, elige el filtro \"Inactivos\" o \"Todos\"."
+                        : string.Empty;
+                    MessageBox.Show(res.Mensaje + extra,
+                        res.Exito ? "Estado del producto" : "No se pudo cambiar el estado",
+                        MessageBoxButtons.OK, res.Exito ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                }
+                return res.Exito;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error al cambiar el estado en MySQL:\n{ex.Message}",
+                    "Error de base de datos", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return false;
+            }
+            finally
+            {
+                Cursor = Cursors.Default;
+            }
+        }
+
+        /// <summary>
+        /// Borra el producto solo si nunca se vendió (RNF-04). Si tiene ventas, explica que hay que
+        /// desactivarlo y ofrece hacerlo en ese momento.
+        /// </summary>
+        private void BtnEliminarProducto_Click(object? sender, EventArgs e)
+        {
+            if (_productoSeleccionado == null)
+                return;
+
+            int idProducto = _productoSeleccionado.IdProducto;
+            string nombre = _productoSeleccionado.Nombre;
+            bool activo = _productoSeleccionado.Estado == "Activo";
+
+            bool tieneVentas;
+            try
+            {
+                tieneVentas = _negocio.ProductoTieneVentas(idProducto);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"No se pudo consultar el historial del producto en MySQL:\n{ex.Message}",
+                    "Error de base de datos", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            if (tieneVentas)
+            {
+                MostrarBloqueoPorVentas(idProducto, nombre, activo);
+                return;
+            }
+
+            var confirmar = MessageBox.Show(
+                $"¿Eliminar definitivamente \"{nombre}\"?\n\n" +
+                "• Se borrarán el producto y todas sus versiones de receta.\n" +
+                "• No tiene ventas registradas, así que el historial no se ve afectado.\n" +
+                "• Esta acción no se puede deshacer.",
+                "Eliminar producto", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if (confirmar != DialogResult.Yes)
+                return;
+
+            try
+            {
+                Cursor = Cursors.WaitCursor;
+                var res = _negocio.EliminarProducto(idProducto);
+
+                if (res.TieneVentas)
+                {
+                    // Se vendió entre la consulta y la confirmación: la capa de datos lo detectó y no borró nada
+                    Cursor = Cursors.Default;
+                    MostrarBloqueoPorVentas(idProducto, nombre, activo);
+                    return;
+                }
+
+                _productos = _negocio.ObtenerProductos(soloActivos: false);
+                if (res.Exito)
+                    PrepararProductoNuevo();   // limpia la ficha de detalle
+                else
+                    CargarProductoEnFicha(idProducto);
+                FiltrarProductos();
+
+                MessageBox.Show(res.Mensaje,
+                    res.Exito ? "Producto eliminado" : "No se pudo eliminar",
+                    MessageBoxButtons.OK, res.Exito ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error al eliminar el producto en MySQL:\n{ex.Message}",
+                    "Error de base de datos", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                Cursor = Cursors.Default;
+            }
+        }
+
+        private void MostrarBloqueoPorVentas(int idProducto, string nombre, bool activo)
+        {
+            string mensaje =
+                $"\"{nombre}\" no se puede eliminar porque tiene ventas registradas.\n\n" +
+                "Borrarlo alteraría el historial de ventas y el consumo de insumos (RNF-04). " +
+                "Usa \"Desactivar producto\": deja de aparecer en el Punto de Venta y su historial se conserva intacto.";
+
+            if (!activo)
+            {
+                MessageBox.Show(mensaje + "\n\nEste producto ya está desactivado.",
+                    "No se puede eliminar", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            var desactivar = MessageBox.Show(mensaje + "\n\n¿Quieres desactivarlo ahora?",
+                "No se puede eliminar", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if (desactivar == DialogResult.Yes)
+                CambiarEstado(idProducto, activar: false, mostrarMensaje: true);
+        }
+
+        private void BtnEliminarReceta_Click(object? sender, EventArgs e)
+        {
+            if (_productoSeleccionado == null || !_productoSeleccionado.IdVersionRecetaActiva.HasValue)
+            {
+                MessageBox.Show("Este producto no tiene una receta guardada que eliminar.",
+                    "Eliminar receta", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            string aviso = $"¿Eliminar la receta de \"{_productoSeleccionado.Nombre}\"?\n\n" +
+                           "• El producto quedará \"Sin receta\" y no aparecerá en el Punto de Venta hasta que le asignes una nueva.\n" +
+                           "• Las ventas anteriores y su consumo de insumos NO se modifican.";
+            if (_recetaModificada)
+                aviso += "\n• Se descartarán los cambios de receta que no has guardado.";
+
+            var confirmacion = MessageBox.Show(aviso, "Confirmar eliminación de receta",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if (confirmacion != DialogResult.Yes)
+                return;
+
+            int idProducto = _productoSeleccionado.IdProducto;
+
+            try
+            {
+                Cursor = Cursors.WaitCursor;
+
+                var res = _negocio.EliminarReceta(idProducto);
+
+                // Recargar siempre: si otro usuario ya la había quitado, la ficha debe reflejarlo
+                _productos = _negocio.ObtenerProductos(soloActivos: false);
+                CargarProductoEnFicha(idProducto);
+                FiltrarProductos();
+
+                MessageBox.Show(res.Mensaje,
+                    res.Exito ? "Receta eliminada" : "No se pudo eliminar la receta",
+                    MessageBoxButtons.OK,
+                    res.Exito ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error al eliminar la receta en MySQL:\n{ex.Message}",
+                    "Error de base de datos", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                Cursor = Cursors.Default;
+            }
+        }
+
         // =====================================================================
         // AUXILIARES
         // =====================================================================
@@ -1052,7 +1347,8 @@ namespace CapaPresentaciòn.Controles.Admin
 
             _btnNuevoProducto.Location = new Point(anchoIzq - _btnNuevoProducto.Width - 18, 16);
             _txtBuscarProd.Width = anchoIzq - 36;
-            _cmbFiltroCat.Width = anchoIzq - 36;
+            _cmbFiltroEstado.Location = new Point(anchoIzq - 18 - _cmbFiltroEstado.Width, 102);
+            _cmbFiltroCat.Width = _cmbFiltroEstado.Left - 20 - 8;
             _dgvProductos.Bounds = new Rectangle(14, 144, anchoIzq - 28, altoDisponible - 160);
 
             if (_cardDetalle.Controls["sepReceta"] is Panel sep)
@@ -1066,14 +1362,15 @@ namespace CapaPresentaciòn.Controles.Admin
             _cmbNuevoInsumo.Location = new Point(24, 204);
             _cmbNuevoInsumo.Width = Math.Max(140, _txtCantidadInsumo.Left - 24 - 8);
 
-            int altoPieReceta = 44;
+            // Pie: fila 1 = costo estimado; fila 2 = botón "Eliminar receta"
+            int altoPieReceta = 84;
             int yTablaReceta = 244;
             int altoTablaReceta = Math.Max(150, altoDisponible - yTablaReceta - altoPieReceta - 14);
             _dgvReceta.Bounds = new Rectangle(24, yTablaReceta, anchoDerInterno, altoTablaReceta);
 
             int yPie = yTablaReceta + altoTablaReceta + 12;
             _lblCostoRecetaVal.Location = new Point(24, yPie);
-            _lblMargenVal.Location = new Point(anchoDer - _lblMargenVal.Width - 28, yPie);
+            _btnEliminarReceta.Location = new Point(24 + anchoDerInterno - _btnEliminarReceta.Width, yPie + 30);
         }
     }
 }

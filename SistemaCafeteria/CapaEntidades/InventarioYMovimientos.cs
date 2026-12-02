@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 
 namespace CapaEntidades
 {
@@ -77,6 +78,28 @@ namespace CapaEntidades
     }
 
     /// <summary>Renglón del kardex de un lote (RF-03): movimiento con su origen y el saldo resultante.</summary>
+    /// <summary>Qué registros dependen de un insumo: decide si se puede borrar, desactivar o cambiar su unidad.</summary>
+    public class UsoInsumo
+    {
+        public int Lotes { get; set; }
+        public decimal Existencia { get; set; }
+        public int LineasReceta { get; set; }
+        public int Mermas { get; set; }
+        public int ConsumosVenta { get; set; }
+
+        /// <summary>Productos activos cuya receta vigente usa el insumo.</summary>
+        public List<string> ProductosConRecetaVigente { get; set; } = new();
+
+        /// <summary>True si algún registro lo referencia (no se puede borrar físicamente, RNF-04).</summary>
+        public bool TieneHistorial => Lotes > 0 || LineasReceta > 0 || Mermas > 0 || ConsumosVenta > 0;
+
+        /// <summary>
+        /// True si ya hay cantidades guardadas en la unidad del insumo (lotes, mermas o consumos):
+        /// cambiar la unidad las reinterpretaría (2 kg pasarían a ser 2 g), así que se bloquea.
+        /// </summary>
+        public bool TieneMovimientos => Lotes > 0 || Mermas > 0 || ConsumosVenta > 0;
+    }
+
     public class MovimientoKardex
     {
         public int IdMovimiento { get; set; }
@@ -93,6 +116,9 @@ namespace CapaEntidades
         public string? Producto { get; set; }
         public int? IdMerma { get; set; }
         public string? MotivoMerma { get; set; }
+
+        /// <summary>Lote del movimiento (se llena en la consulta consolidada por insumo).</summary>
+        public string? CodigoLote { get; set; }
 
         // Calculados en la capa de lógica
         public bool EsEntrada { get; set; }
